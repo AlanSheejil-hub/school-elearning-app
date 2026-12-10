@@ -1,0 +1,77 @@
+# Lesson Studio
+
+Upload a textbook by subject and use its passages to generate study notes, worksheets, quizzes, flashcards, lesson plans, comparison charts, question papers, and mind maps. Uploads can be a text PDF, scanned PDF, JPG or PNG page image, or UTF-8 text file. Drafts cite the book and page or passage used for each section. Quizzes can be scored in the browser, and generated study notes can be translated into Tamil.
+
+## Run locally
+
+1. Start Docker Desktop or another Docker Engine with Compose.
+2. Copy `.env.example` to `.env` and configure the AI provider below.
+3. Run `docker compose up --build` and open [Lesson Studio](http://localhost:3000). The [FastAPI reference](http://localhost:8000/docs) is also available.
+
+The database volume keeps indexed books between restarts. Scanned books are read in the background using local Tesseract with English and Tamil language packs. The Book Library shows when a scan is ready or needs a clearer file. The app stores extracted passages and embeddings in PostgreSQL and discards the original file after processing. Drafts stay in the current browser view and can be copied or printed.
+
+### Set up the demo on a MacBook
+
+1. Install Git and [Docker Desktop for Mac](https://docs.docker.com/desktop/setup/install/mac-install/) for your Mac's chip. Start Docker Desktop. Compose supplies Node.js, Python, PostgreSQL, and Tesseract through the containers.
+2. Sign in to GitHub with an account that can access the repository. Clone it and open the project directory.
+3. Run `cp .env.example .env`. For the OpenAI setup, add your API key to `.env` and keep `DEMO_ACCOUNTS_ENABLED=true`. This setup requires an internet connection for AI requests. For offline AI during the demo, use Ollama and download both models in advance.
+4. Run `docker compose up --build -d` and open `http://localhost:3000`. Choose **Teacher demo** to upload the sample and **Student demo** to try an assignment. The Mac starts with its own database. Upload the sample and any approved demo material before the meeting.
+5. If you plan to show voice tutoring, allow microphone access and make a practice recording while online to download the Whisper model and fill the local cache.
+
+### AI providers
+
+- **Ollama** runs embeddings and generation on your machine. Start Ollama, run `ollama pull qwen3-embedding:0.6b` and `ollama pull qwen3.5:4b`, and set `AI_PROVIDER=ollama` in `.env`. Docker Desktop connects to the host using `http://host.docker.internal:11434` by default. Set `OLLAMA_URL` if the API container should reach a different address.
+- **OpenAI** uses `AI_PROVIDER=openai` and `OPENAI_API_KEY`. The app sends extracted passage text to OpenAI for embeddings and sends retrieved passages and the topic for draft generation.
+
+The library shows books indexed with the selected embedding model. If you switch providers, upload a book under the new provider to index it there.
+
+## Try the client demo
+
+1. On the sign-in screen, choose **Teacher demo** and upload [photosynthesis.txt](examples/photosynthesis.txt) under **Science** if it isn't already indexed.
+2. Select the book, choose **Grade 7**, and enter `How photosynthesis works`. Generate a **Quiz**, answer each question, and select **Check answers** for a score.
+3. Generate **Study notes** for the same topic and select **Translate to Tamil**. Use **Show original** to switch back while keeping the textbook references.
+4. Select **Comparison chart** and enter `Photosynthesis vs. cellular respiration`. Open a source link to see the excerpt used for that row.
+
+### Assessment difficulty and mind maps
+
+In **Content studio**, choose **Quiz** or **Question paper** and set **Difficulty**. **Easy** focuses on recall, **Medium** on understanding and simple application, and **Hard** on multi-step reasoning. The selected grade applies to all three levels.
+
+**Question paper** generates a 20-mark paper with multiple-choice, short-answer, and extended-answer sections. Keep **Answer key and marking guidance** closed when printing the student copy. Open it before printing a teacher copy.
+
+Select **Mind map** to generate a central concept, branches, and subtopics from the textbook. Click the central concept to reveal the branches, then click a branch to see its subtopics. One branch is open at a time. Selecting any node generates an explanation with source passages below the diagram. To share the map, choose a classroom and select **Publish mind map**. Students in that class can select **Open mind map** in **My classroom** and explore the map the same way.
+
+Select **Concept map** to generate a diagram with labeled arrows between concepts. Select a node to highlight its connections, and use **Relationships and sources** to review the supporting textbook passages.
+
+### Teacher and student demo
+
+With `DEMO_ACCOUNTS_ENABLED=true` in `.env`, the sign-in page provides **Teacher demo** and **Student demo** buttons for **Grade 7 · Classroom A**.
+
+1. As the teacher, generate a quiz and select **Publish quiz**.
+2. Sign out, select **Student demo**, and open the assignment. Complete it to see your score and the source-backed review. **Practice my mistakes** lets you retry the missed questions without changing the submitted score.
+3. Sign back in as the teacher, open **Classroom**, and select **Results** to see the student's score and which questions were missed.
+
+Quiz publication and attempts persist in PostgreSQL. Each student account gets one scored submission per assignment. The demo accounts are for a local workspace and are disabled when `DEMO_ACCOUNTS_ENABLED` is off.
+
+Students earn 10 XP per submitted quiz plus 5 XP per correct answer. Their dashboard shows the next level and achievements for a first submission, a perfect score, and three completed quizzes. Practice retries do not change scored attempts or XP.
+
+### Student personal tutor
+
+As a teacher, open **Book library**, select **Tutor access** on a textbook, and enable the classroom. As a student, open **AI Personal Tutor** and select the shared textbook. Choose **English**, **தமிழ்**, or **Tamil + English → English**, then type or record a question. In mixed mode, the recording becomes an editable English transcript and the tutor answers in English. The tutor can explain a concept, give a hint, or check your work using the classroom grade and textbook citations. Removing access blocks new tutor requests for that book.
+
+### Voice tutor demo
+
+Open **Voice tutor**, select **Science → School Science Reader**, then select **Record question** and allow microphone access. Ask **Why do plants need sunlight?** Select **Stop recording**, review the editable transcript, and choose **Ask tutor**. Ask **Can you explain that more simply?** in the same conversation to try a follow-up.
+
+Recording uses multilingual Whisper Small locally. The teacher voice tutor uses English. The student tutor accepts English, Tamil, and mixed Tamil–English speech. Docker keeps the model cache between restarts. Read-aloud requires a local browser voice for the answer language. Students can edit the transcript before submitting, and the app also accepts typed questions. Recording and conversation history are temporary and are not saved as part of the book library.
+
+## How retrieval works
+
+Next.js forwards requests to FastAPI. The backend extracts selectable PDF text directly and runs OCR on scanned pages. It splits the text into overlapping passages and embeds each passage. It saves the book, passage text, page numbers, and vectors in one database transaction. For generation, it searches PostgreSQL with pgvector cosine distance, filtered by subject and optionally by book. It gives the AI model up to eight matching passages and verifies the returned citation IDs.
+
+This is a single-workspace local POC. Uploads support up to 20 MB, 400 PDF pages, and 1,000 passages per book. Upload a multi-page image book as one PDF, or upload a single page as JPG or PNG. OCR is intended for clear printed English and Tamil text. Use the local demo with material you can share with the configured AI provider.
+
+If a book exceeds the file-size limit, compress the PDF and check that scanned text stays legible. If it exceeds the page or passage limit, split it by chapter and upload each chapter as its own book under the same subject. Give each upload a clear title. Page citations are numbered from the start of each uploaded PDF.
+
+## Native development
+
+Run `docker compose up -d db`. From the repository root, create a Python 3.12 virtual environment and install `backend/requirements.txt`. Start the API from the root with `python -m uvicorn app.main:app --app-dir backend --reload`. For scanned uploads in native development, install Tesseract plus its `eng` and `tam` packs, and set `TESSERACT_CMD` if the executable is outside your PATH. In `frontend`, run `npm ci` and `npm run dev` using Node.js 22. Override `DATABASE_URL` or `BACKEND_URL` in the respective process environment if using different ports.
