@@ -16,12 +16,15 @@ import { CitationLinks, TextbookSources } from "./citation-links";
 import { QuestionPaper, type Paper } from "./teacher-materials";
 import { MindMap, type MindMapBranch } from "./mind-map";
 import { ConceptMap, type ConceptChart } from "./concept-map";
+import { BookReader } from "./book-reader";
 
 type Subject = { id: string; name: string };
-type Book = { id: string; subject: string; title: string; filename: string; chunk_count: number };
+type Book = {
+  id: string; subject: string; title: string; filename: string; chunk_count: number; grades: string[]; has_original: boolean;
+};
 type IndexJob = {
   id: string; title: string; subject: string; status: "queued" | "reading" | "indexing" | "ready" | "failed";
-  pages_read: number; page_count: number; book_id: string | null; error: string | null;
+  grade: string | null; pages_read: number; page_count: number; book_id: string | null; error: string | null;
 };
 type Catalog = {
   subjects: Subject[]; books: Book[]; index_jobs: IndexJob[];
@@ -241,7 +244,8 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [libraryError, setLibraryError] = useState("");
   const [subject, setSubject] = useState("science");
-  const [bookId, setBookId] = useState("");
+  const [studioBookId, setStudioBookId] = useState("");
+  const [tutorBookId, setTutorBookId] = useState("");
   const [topic, setTopic] = useState("");
   const [grade, setGrade] = useState("Grade 7");
   const [difficulty, setDifficulty] = useState("medium");
@@ -253,7 +257,10 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [uploadSubject, setUploadSubject] = useState(subject);
+  const [uploadGrade, setUploadGrade] = useState(grade);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [assigningBook, setAssigningBook] = useState<Book | null>(null);
+  const [readingBook, setReadingBook] = useState<Book | null>(null);
   const [sharingBook, setSharingBook] = useState<Book | null>(null);
   const [sharingBusy, setSharingBusy] = useState(false);
   const [sharingError, setSharingError] = useState("");
@@ -272,6 +279,10 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
   const indexJobs = catalog?.index_jobs ?? [];
   const hasActiveJobs = indexJobs.some(busyIndexJob);
   const subjectBooks = books.filter((book) => book.subject === subject);
+  const studioGradeOptions = gradeOptions.filter(({ value }) => subjectBooks.some((book) => book.grades.includes(value)));
+  const studioGrade = studioGradeOptions.find(({ value }) => value === grade)?.value ?? studioGradeOptions[0]?.value;
+  const matchingBooks = studioGrade ? subjectBooks.filter((book) => book.grades.includes(studioGrade)) : [];
+  const studioBook = matchingBooks.find((book) => book.id === studioBookId) ?? matchingBooks[0];
   const selectedSubject = subjects.find((item) => item.id === subject);
   const subjectOptions = subjects.map((item) => {
     const count = books.filter((book) => book.subject === item.id).length;
@@ -322,18 +333,43 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
 
   function chooseSubject(id: string) {
     setSubject(id);
-    setBookId("");
+    setTutorBookId("");
+    chooseStudioBook("");
+  }
+
+  function chooseGrade(value: string) {
+    setGrade(value);
+    chooseStudioBook("");
+  }
+
+  function chooseStudioBook(id: string) {
+    setStudioBookId(id);
     setDraft(null);
     setGenerationError("");
     setCopyStatus("");
   }
 
-  function openUpload() {
-    setUploadSubject(subject);
+  function openBookDialog(book: Book | null = null) {
+    setAssigningBook(book);
+    setUploadSubject(book?.subject ?? subject);
+    setUploadGrade(view === "studio" ? studioGrade ?? grade : grade);
     setUploadError("");
     setUploadFile(null);
     uploadForm.current?.reset();
     dialog.current?.showModal();
+  }
+
+  function useIndexedBook(book: Book, preferredGrade = grade) {
+    const bookGrade = book.grades.includes(preferredGrade)
+      ? preferredGrade : grades.find((level) => book.grades.includes(level));
+    if (!bookGrade) {
+      openBookDialog(book);
+      return;
+    }
+    chooseSubject(book.subject);
+    setGrade(bookGrade);
+    setStudioBookId(book.id);
+    setView("studio");
   }
 
   function openSharing(book: Book) {
@@ -366,35 +402,49 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
     }
   }
 
-  async function upload(event: FormEvent<HTMLFormElement>) {
+  async function saveTextbook(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!uploadFile || uploading) return;
-    if (uploadFile.size > 20 * 1024 * 1024) {
+    if (uploading || (!assigningBook && (!uploadFile || !catalog?.ai_configured))) return;
+    if (uploadFile && uploadFile.size > 20 * 1024 * 1024) {
       setUploadError("Choose a file up to 20 MB.");
       return;
     }
     const body = new FormData(event.currentTarget);
+    body.set("subject", uploadSubject);
+    body.set("grade", uploadGrade);
     setUploading(true);
     setNotice("");
     setUploadError("");
     try {
-      const result = await api<{ book: Book; duplicate: boolean } | { job: IndexJob }>("books", { method: "POST", body });
+      const result = assigningBook
+        ? { book: await api<Book>("book-grade", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ book_id: assigningBook.id, grade: uploadGrade }),
+        }) }
+        : await api<{ book: Book } | { job: IndexJob }>("books", { method: "POST", body });
       catalogRequest.current++;
       if ("job" in result) {
         setCatalog((current) => current && {
           ...current, index_jobs: [result.job, ...current.index_jobs.filter((job) => job.id !== result.job.id)],
         });
+        chooseSubject(result.job.subject);
+        setGrade(result.job.grade ?? uploadGrade);
         setView("library");
         dialog.current?.close();
         void loadLibrary();
         return;
       }
       setCatalog((current) => current && {
-        ...current, books: [result.book, ...current.books.filter((book) => book.id !== result.book.id)],
+        ...current, books: current.books.some((book) => book.id === result.book.id)
+          ? current.books.map((book) => book.id === result.book.id ? result.book : book)
+          : [result.book, ...current.books],
       });
       chooseSubject(result.book.subject);
-      setBookId(result.book.id);
-      setNotice(result.duplicate ? `${result.book.title} is already indexed.` : `${result.book.title} is ready to use.`);
+      setGrade(uploadGrade);
+      setStudioBookId(result.book.id);
+      setTutorBookId(result.book.id);
+      if (assigningBook) setView("studio");
+      setNotice(`${result.book.title} is ready to use for ${uploadGrade}.`);
       dialog.current?.close();
     } catch (error) {
       setUploadError((error as Error).message);
@@ -405,7 +455,7 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
 
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (generating || uploading || !subjectBooks.length || topic.trim().length < 3) return;
+    if (generating || uploading || !studioGrade || !studioBook || !catalog?.ai_configured || topic.trim().length < 3) return;
     setGenerating(true);
     setGenerationError("");
     setCopyStatus("");
@@ -414,12 +464,13 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
     try {
       const result = await api<Draft>("generate", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subject, book_id: bookId || null, topic, grade, format,
+        body: JSON.stringify({ subject, book_id: studioBook.id, topic, grade: studioGrade, format, match_book_grade: true,
           ...(isAssessment ? { difficulty } : {}),
         }),
       });
       setDraft({
-        ...result, subject, subjectName: selectedSubject?.name, bookId, grade, format, requestId: crypto.randomUUID(),
+        ...result, subject, subjectName: selectedSubject?.name, bookId: studioBook.id, grade: studioGrade, format,
+        requestId: crypto.randomUUID(),
         difficultyLabel: isAssessment ? difficultyOptions.find((option) => option.value === difficulty)?.label : undefined,
       });
       if (window.matchMedia("(max-width: 1000px)").matches) {
@@ -505,7 +556,7 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
         <header className="topbar">
           <span className="breadcrumb">{viewTitle}</span>
           <div className="teacher-top-actions">
-            {view !== "classroom" && <button type="button" className="button secondary" onClick={openUpload} disabled={!catalog || generating || uploading}>
+            {(view === "library" || view === "tutor") && <button type="button" className="button secondary" onClick={() => openBookDialog()} disabled={settingsDisabled}>
               <BookPlus size={18} /> Upload book
             </button>}
             <span className="teacher-account">{account.name}</span>
@@ -520,7 +571,7 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
               ? "Turn your textbooks into classroom resources with references to the original passages."
               : view === "classroom" ? "Open shared mind maps and review quiz submissions."
               : view === "tutor" ? "Speak or type a question and get a short answer grounded in your textbook."
-              : "Upload books by subject so teachers can use them when creating classroom materials."}</p>
+              : "Organize textbooks by grade and subject for use in classroom materials."}</p>
           </header>
           {libraryError && <div className="message error" role="alert">{libraryError}
             <button type="button" className="text-button" onClick={() => void loadLibrary()}>Retry</button>
@@ -531,7 +582,8 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
           </div>}
           {notice && <p className="message success" role="status"><Check size={18} /> {notice}</p>}
           {view === "library" && <ScanIndexStatus jobs={indexJobs} disabled={settingsDisabled} onUse={(job) => {
-            chooseSubject(job.subject); setBookId(job.book_id ?? ""); setView("studio");
+            const book = books.find((item) => item.id === job.book_id);
+            if (book) useIndexedBook(book, job.grade ?? grade);
           }} />}
 
           {view === "classroom" ? <ClassroomDashboard role="teacher" /> : view === "studio" ? (
@@ -549,25 +601,24 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
                       <SelectField id="source-subject" value={selectedSubject ? subject : ""} onChange={chooseSubject}
                         options={subjectOptions} placeholder="Select a subject" icon={Layers} disabled={settingsDisabled} />
                     </div>
-                    <div className="field"><label htmlFor="source-book">Source book</label>
-                      <SelectField id="source-book" value={subjectBooks.length ? bookId || allBooks : ""}
-                        icon={BookOpen} disabled={settingsDisabled || !subjectBooks.length} options={bookOptions}
-                        placeholder="No indexed books" onChange={(value) => {
-                          setBookId(value === allBooks ? "" : value);
-                          setDraft(null);
-                          setGenerationError("");
-                          setCopyStatus("");
-                        }} />
-                      {catalog && !subjectBooks.length && <button type="button" className="text-button" onClick={openUpload}>Upload a {selectedSubject?.name.toLowerCase()} book</button>}
+                    {studioGrade && <div className="field"><label htmlFor="grade">Grade level</label>
+                      <SelectField id="grade" value={studioGrade} onChange={chooseGrade} options={studioGradeOptions}
+                        icon={GraduationCap} disabled={settingsDisabled} />
+                    </div>}
+                    {studioBook && <div className="field"><label htmlFor="source-book">Auto</label>
+                      <SelectField id="source-book" value={studioBook.id} icon={BookOpen} disabled={settingsDisabled}
+                        options={matchingBooks.map((book) => ({ value: book.id, label: book.title }))}
+                        onChange={chooseStudioBook} />
+                    </div>}
+                    <div className="field">
+                      <button type="button" className="button secondary" onClick={() => openBookDialog()}>
+                        <BookPlus size={17} aria-hidden /> Manual upload
+                      </button>
                     </div>
                     <div className="field"><label htmlFor="topic">Topic</label>
                       <input id="topic" value={topic} onChange={(event) => setTopic(event.target.value)}
                         required minLength={3} maxLength={180} placeholder={format === "comparison"
                           ? "e.g. Photosynthesis vs. respiration" : "e.g. How photosynthesis works"} />
-                    </div>
-                    <div className="field"><label htmlFor="grade">Grade level</label>
-                      <SelectField id="grade" value={grade} onChange={setGrade} options={gradeOptions}
-                        icon={GraduationCap} disabled={settingsDisabled} />
                     </div>
                     <fieldset className="format-field">
                       <legend>Material type</legend>
@@ -584,7 +635,7 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
                     </div>}
                   </fieldset>
                   {generationError && <p className="message error" role="alert">{generationError}</p>}
-                  <button className="button primary generate" disabled={!catalog?.ai_configured || !subjectBooks.length || generating || uploading || topic.trim().length < 3}>
+                  <button className="button primary generate" disabled={!catalog?.ai_configured || !studioBook || generating || uploading || topic.trim().length < 3}>
                     {generating ? <LoaderCircle size={19} className="spin" /> : <Sparkles size={19} />}
                     {generating ? "Generating materials…" : "Generate material"}
                   </button>
@@ -672,17 +723,17 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
                       options={subjectOptions} placeholder="Select a subject" icon={Layers} disabled={settingsDisabled} />
                   </div>
                   <div className="field"><label htmlFor="voice-book">Source book</label>
-                    <SelectField id="voice-book" value={subjectBooks.length ? bookId || allBooks : ""} icon={BookOpen}
+                      <SelectField id="voice-book" value={subjectBooks.length ? tutorBookId || allBooks : ""} icon={BookOpen}
                       options={bookOptions} placeholder="No indexed books" disabled={settingsDisabled || !subjectBooks.length}
-                      onChange={(value) => { setBookId(value === allBooks ? "" : value); setDraft(null); }} />
+                        onChange={(value) => setTutorBookId(value === allBooks ? "" : value)} />
                   </div>
                   <div className="field"><label htmlFor="voice-grade">Grade level</label>
-                    <SelectField id="voice-grade" value={grade} onChange={setGrade} options={gradeOptions}
+                    <SelectField id="voice-grade" value={grade} onChange={chooseGrade} options={gradeOptions}
                       icon={GraduationCap} disabled={settingsDisabled} />
                   </div>
                 </div>
               </section>
-              <VoiceTutor key={`${subject}/${bookId}/${grade}`} subject={subject} bookId={bookId} grade={grade}
+              <VoiceTutor key={`${subject}/${tutorBookId}/${grade}`} subject={subject} bookId={tutorBookId} grade={grade}
                 ready={Boolean(catalog?.ai_configured && subjectBooks.length)} />
             </div>
           ) : (
@@ -697,18 +748,20 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
               <div className="books">
                 {subjectBooks.map((book) => <div className="book-row" key={book.id}>
                   <span className="heading-icon muted"><BookOpen size={20} /></span>
-                  <div><h3>{book.title}</h3><p>{book.filename} · {book.chunk_count} passages</p></div>
+                  <div><h3>{book.title}</h3><p>{book.filename} · {book.chunk_count} passages · {grades.filter((value) => book.grades.includes(value)).join(", ") || "Grade unassigned"}</p></div>
                   <div className="book-actions">
+                    <button type="button" className="button secondary" aria-label={`View ${book.title}`}
+                      onClick={() => setReadingBook(book)}>View</button>
                     <button type="button" className="button secondary" aria-label={`Tutor access for ${book.title}`}
                       onClick={() => openSharing(book)}>Tutor access</button>
-                    <button type="button" className="button secondary" disabled={generating || uploading} onClick={() => {
-                      setBookId(book.id); setDraft(null); setGenerationError(""); setView("studio");
-                    }}>Use book</button>
+                    <button type="button" className="button secondary" disabled={settingsDisabled}
+                      aria-label={book.grades.length ? undefined : `Set grade for ${book.title}`}
+                      onClick={() => useIndexedBook(book)}>{book.grades.length ? "Use book" : "Set grade"}</button>
                   </div>
                 </div>)}
                 {subjectBooks.length === 0 && <div className="library-empty">
                   <BookOpen size={30} /><h3>No books in this subject yet</h3>
-                  <button type="button" className="button secondary" onClick={openUpload} disabled={!catalog || generating || uploading}>
+                  <button type="button" className="button secondary" onClick={() => openBookDialog()} disabled={settingsDisabled}>
                     <BookPlus size={17} /> Upload book
                   </button>
                 </div>}
@@ -718,34 +771,43 @@ function TeacherStudio({ account, onSignOut }: { account: Account; onSignOut: ()
         </div>
       </main>
 
+      {readingBook && <BookReader key={readingBook.id} book={readingBook} onClose={() => setReadingBook(null)} />}
+
       <dialog ref={dialog} className="upload-dialog" aria-labelledby="upload-heading"
         onCancel={(event) => { if (uploading) event.preventDefault(); }}>
         <div className="dialog-header">
-          <div><h2 id="upload-heading">Upload a book</h2><p>Add a source to the subject library.</p></div>
-          <button type="button" className="icon-button" aria-label="Close upload" disabled={uploading} onClick={() => dialog.current?.close()}><X size={20} /></button>
+          <div><h2 id="upload-heading">{assigningBook ? "Set textbook grade" : "Upload a textbook"}</h2>
+            {assigningBook && <p>{assigningBook.title}</p>}</div>
+          <button type="button" className="icon-button" aria-label="Close textbook dialog" disabled={uploading} onClick={() => dialog.current?.close()}><X size={20} /></button>
         </div>
-        <form onSubmit={upload} ref={uploadForm}>
+        <form onSubmit={saveTextbook} ref={uploadForm}>
           <fieldset disabled={uploading}>
             <legend className="sr-only">Book details</legend>
-            <div className="field"><label htmlFor="upload-subject">Subject</label>
-              <SelectField id="upload-subject" name="subject" value={uploadSubject} onChange={setUploadSubject}
+            {!assigningBook && <div className="field"><label htmlFor="upload-subject">Subject</label>
+              <SelectField id="upload-subject" value={uploadSubject} onChange={setUploadSubject}
                 disabled={uploading} options={subjectOptions} icon={Layers} />
+            </div>}
+            <div className="field"><label htmlFor="upload-grade">Grade level</label>
+              <SelectField id="upload-grade" value={uploadGrade} onChange={setUploadGrade}
+                disabled={uploading} options={gradeOptions} icon={GraduationCap} />
             </div>
-            <div className="field"><label htmlFor="book-title">Book title <span className="optional">(optional)</span></label>
-              <input id="book-title" name="title" maxLength={140} placeholder="Uses the filename if left blank" />
-            </div>
-            <label className="file-picker">
-              <input name="file" type="file" accept=".pdf,.txt,.jpg,.jpeg,.png" required onChange={(event) => setUploadFile(event.target.files?.[0] ?? null)} />
-              <UploadCloud size={25} /><strong>{uploadFile?.name ?? "Choose a book file"}</strong>
-              <span>PDF, JPG, PNG, or UTF-8 text, up to 20 MB. Scans are read with OCR.</span>
-            </label>
+            {!assigningBook && <>
+              <div className="field"><label htmlFor="book-title">Book title <span className="optional">(optional)</span></label>
+                <input id="book-title" name="title" maxLength={140} placeholder="Uses the filename if left blank" />
+              </div>
+              <label className="file-picker">
+                <input name="file" type="file" accept=".pdf,.txt,.jpg,.jpeg,.png" required onChange={(event) => setUploadFile(event.target.files?.[0] ?? null)} />
+                <UploadCloud size={25} /><strong>{uploadFile?.name ?? "Choose a book file"}</strong>
+                <span>PDF, JPG, PNG, or UTF-8 text, up to 20 MB. Scans are read with OCR.</span>
+              </label>
+            </>}
           </fieldset>
           {uploadError && <p className="message error" role="alert">{uploadError}</p>}
           <div className="dialog-actions">
             <button type="button" className="button secondary" disabled={uploading} onClick={() => dialog.current?.close()}>Cancel</button>
-            <button className="button primary" disabled={uploading || !uploadFile || !catalog?.ai_configured}>
+            <button className="button primary" disabled={uploading || (!assigningBook && (!uploadFile || !catalog?.ai_configured))}>
               {uploading && <LoaderCircle size={17} className="spin" />}
-              {uploading ? "Indexing book…" : "Upload and index"}
+              {assigningBook ? (uploading ? "Saving grade…" : "Save grade") : (uploading ? "Indexing book…" : "Upload and index")}
             </button>
           </div>
         </form>

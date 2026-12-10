@@ -1,7 +1,7 @@
 "use client";
 
-import { Check, ClipboardList, GraduationCap, Headphones, LibraryBig, LoaderCircle, LogOut, Network, RotateCcw, Zap } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { ArrowRight, Check, ChevronDown, ClipboardList, GraduationCap, Headphones, LibraryBig, LoaderCircle, LogOut, Mic, MicOff, Network, RotateCcw, Volume2, Zap } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, locationLabel, type Source } from "./api-client";
 import { TextbookSources } from "./citation-links";
 import { MindMap, type MindMapBranch } from "./mind-map";
@@ -9,6 +9,8 @@ import { SelectField } from "./select-field";
 import type { Account } from "./sign-in";
 import { StudentTutor } from "./student-tutor";
 import { earnedQuizXP, StudentProgress } from "./student-progress";
+import coachAvatar from "./study-coach.webp";
+import { coachBookKey, useCoachVoice, type CoachVoice } from "./use-coach-voice";
 
 export type PublishableQuestion = { question: string; choices: string[]; correct_choice: number; source_ids: number[] };
 type Question = Pick<PublishableQuestion, "question" | "choices">;
@@ -31,9 +33,145 @@ type Assignment = {
   missed_counts?: number[];
 };
 type PublishedMindMap = Omit<MaterialSummary, "classroom_id"> & { branches: MindMapBranch[]; sources: Source[] };
-type MaterialSelection = { id: string; kind: "quiz" | "mind-map" };
+type MaterialSelection = { id: string; kind: "quiz"; practice?: boolean } | { id: string; kind: "mind-map" };
 type Publication = { kind: "quiz"; questions: PublishableQuestion[] } | { kind: "mind-map"; branches: MindMapBranch[] };
 const letters = ["A", "B", "C", "D"];
+
+type CoachSuggestion = { comment: ReactNode; action?: { label: string; selection: MaterialSelection } };
+
+function studySuggestion({ assignments, mind_maps }: Dashboard): CoachSuggestion {
+  const latest = assignments.reduce<Summary | undefined>((previous, quiz) => {
+    if (quiz.score === null || !quiz.submitted_at) return previous;
+    if (!previous?.submitted_at || Date.parse(quiz.submitted_at) > Date.parse(previous.submitted_at)) return quiz;
+    return previous;
+  }, undefined);
+
+  if (latest && latest.score !== null && latest.score < latest.question_count) {
+    const missed = latest.question_count - latest.score;
+    return {
+      comment: <>You got {latest.score} of {latest.question_count} right on <strong>{latest.title}</strong>. Let’s try the {missed === 1 ? "question" : `${missed} questions`} you missed.</>,
+      action: { label: "Practice my mistakes", selection: { id: latest.id, kind: "quiz", practice: true } },
+    };
+  }
+
+  const nextQuiz = assignments.find((quiz) => !quiz.submitted_at);
+  const success = latest ? <>You got all {latest.question_count} right on <strong>{latest.title}</strong>. </> : null;
+  if (nextQuiz) {
+    return {
+      comment: <>{success}Try <strong>{nextQuiz.title}</strong> next.</>,
+      action: { label: "Start quiz", selection: { id: nextQuiz.id, kind: "quiz" } },
+    };
+  }
+  const mindMap = mind_maps[0];
+  if (mindMap) {
+    return {
+      comment: <>{success}Open <strong>{mindMap.title}</strong> and try explaining one branch in your own words.</>,
+      action: { label: "Open mind map", selection: { id: mindMap.id, kind: "mind-map" } },
+    };
+  }
+  if (latest) {
+    return {
+      comment: <>{success}Pick one answer and explain why it’s correct.</>,
+      action: { label: "Review quiz", selection: { id: latest.id, kind: "quiz" } },
+    };
+  }
+  return { comment: "Hi! I’ll suggest what to practice after you finish your first classroom quiz." };
+}
+
+const coachVoiceStatus: Record<CoachVoice["phase"], string> = {
+  off: "", starting: "Preparing microphone…", armed: "Say “Hey Coach”", checking: "Say “Hey Coach”",
+  listening: "Listening… Ask your question.", answering: "Looking up the answer…", speaking: "Reading the answer aloud…",
+};
+
+function StudentCoach({ dashboard, open, onOpenChange, onOpen, voice }: {
+  dashboard: Dashboard; open: boolean; onOpenChange: (open: boolean) => void;
+  onOpen: (selection: MaterialSelection) => void; voice: CoachVoice;
+}) {
+  const launcher = useRef<HTMLButtonElement>(null);
+  const [footerHeight, setFooterHeight] = useState(0);
+  const { comment, action } = studySuggestion(dashboard);
+  const voiceOn = voice.phase !== "off";
+  const asking = voice.phase === "listening" || voice.phase === "answering";
+  const showStudyComment = !voice.reply && !asking;
+  const replyKey = voice.reply?.question ?? (action ? `${action.selection.id}:${action.label}` : "welcome");
+
+  useEffect(() => {
+    const element = voice.meter.current;
+    if (!element) return;
+    const measure = () => setFooterHeight(element.offsetHeight);
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    measure();
+    return () => observer.disconnect();
+  }, [voice.meter]);
+
+  function closeComment() {
+    onOpenChange(false);
+    launcher.current?.focus();
+  }
+
+  return <>
+    <div className="student-coach-space" style={{ height: footerHeight }} aria-hidden />
+    <footer ref={voice.meter} className="student-coach" data-voice-phase={voice.phase} aria-label="Study coach" onKeyDown={(event) => {
+      if (open && event.key === "Escape") closeComment();
+    }}>
+      <div className="student-coach-dock">
+        {voiceOn && <button type="button" className="button secondary student-coach-mute" onClick={voice.disable}>
+          <MicOff size={16} aria-hidden /> Turn off voice
+        </button>}
+        <button ref={launcher} type="button" className="student-coach-launcher" aria-controls="student-coach-message"
+          aria-expanded={open} aria-label={open ? "Hide study coach comment" : "Show study coach comment"}
+          onClick={() => onOpenChange(!open)}>
+          <span className="student-coach-mascot" key={open ? replyKey : "closed"}>
+            <img src={coachAvatar.src} width={72} height={72} alt="" />
+            <span className="student-coach-mouth" aria-hidden="true" />
+          </span>
+          <span className="student-coach-signal" aria-hidden="true"><span /><span /><span /></span>
+        </button>
+      </div>
+      <section id="student-coach-message" className="student-coach-message" hidden={!open} aria-labelledby="student-coach-title">
+        <div className="student-coach-heading">
+          <h2 id="student-coach-title">Study coach</h2>
+          <button type="button" className="icon-button" aria-label="Minimize coach comment" onClick={closeComment}>
+            <ChevronDown size={18} aria-hidden />
+          </button>
+        </div>
+        {voiceOn && <p className="student-coach-voice-status" role="status">
+          {voice.phase === "speaking" ? <Volume2 size={16} aria-hidden /> : <Mic size={16} aria-hidden />}
+          {coachVoiceStatus[voice.phase]}
+        </p>}
+        <div aria-live="polite">
+          {voice.reply && <div className="student-coach-comment student-coach-voice-reply">
+            <p><strong>You asked</strong> {voice.reply.question}</p>
+            <p>{voice.reply.answer}</p>
+            <ReviewSources ids={voice.reply.sources.map((source) => source.id)} sources={voice.reply.sources} />
+          </div>}
+          {showStudyComment && <div className="student-coach-reply" key={replyKey}>
+            <span className="student-coach-typing" aria-hidden="true"><span /><span /><span /></span>
+            <p className="student-coach-comment">{comment}</p>
+            {action && <button type="button" className="button primary" onClick={() => onOpen(action.selection)}>
+              {action.label} <ArrowRight size={16} aria-hidden />
+            </button>}
+          </div>}
+        </div>
+        {voice.note && <p className="student-coach-voice-note" role="status">{voice.note}</p>}
+        {voiceOn && voice.books.length > 0 && <label className="student-coach-book">
+          Textbook
+          {voice.books.length === 1 ? <strong>{voice.books[0].title}</strong> : <select value={voice.bookKey}
+            disabled={voice.phase !== "armed"} onChange={(event) => voice.selectBook(event.target.value)}>
+            {voice.books.map((book) => <option key={coachBookKey(book)} value={coachBookKey(book)}>{book.title}</option>)}
+          </select>}
+        </label>}
+        {!voiceOn && <div className="student-coach-voice-controls">
+          <button type="button" className="button secondary" aria-describedby="coach-voice-help" onClick={() => void voice.enable()}>
+            <Mic size={16} aria-hidden /> Enable voice
+          </button>
+          <p id="coach-voice-help">Say “Hey Coach” in English. Lesson Studio checks short audio clips on its server while this tab is active.</p>
+        </div>}
+      </section>
+    </footer>
+  </>;
+}
 
 export function PublishMaterial({ title, subject, grade, material, sources, requestId, onPublished }: {
   title: string; subject: string; grade: string; material: Publication; sources: Source[];
@@ -92,10 +230,12 @@ export function PublishMaterial({ title, subject, grade, material, sources, requ
   </section>;
 }
 
-function AssignmentReview({ assignment, feedback }: { assignment: Assignment; feedback: Feedback }) {
+function AssignmentReview({ assignment, feedback, startInPractice }: {
+  assignment: Assignment; feedback: Feedback; startInPractice: boolean;
+}) {
   const missed = assignment.questions.map((_, index) => index)
     .filter((index) => feedback.answers[index] !== feedback.review[index].correct_choice);
-  const [practice, setPractice] = useState(false);
+  const [practice, setPractice] = useState(startInPractice && missed.length > 0);
   const [choices, setChoices] = useState<Record<number, number>>({});
   const [graded, setGraded] = useState(false);
   return <>
@@ -165,7 +305,9 @@ function AssignmentQuestion({ item, name, selected, correct, disabled, onSelect 
   </fieldset>;
 }
 
-function StudentAssignment({ assignment, onSubmitted }: { assignment: Assignment; onSubmitted: () => void }) {
+function StudentAssignment({ assignment, startInPractice, onSubmitted }: {
+  assignment: Assignment; startInPractice: boolean; onSubmitted: (feedback: Feedback) => void;
+}) {
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [feedback, setFeedback] = useState(assignment.feedback);
   const [busy, setBusy] = useState(false);
@@ -182,14 +324,14 @@ function StudentAssignment({ assignment, onSubmitted }: { assignment: Assignment
         body: JSON.stringify({ quiz_id: assignment.id, answers: assignment.questions.map((_, index) => answers[index]) }),
       });
       setFeedback(result);
-      onSubmitted();
+      onSubmitted(result);
     } catch (failure) {
       setError((failure as Error).message);
     } finally {
       setBusy(false);
     }
   }
-  if (feedback) return <AssignmentReview assignment={assignment} feedback={feedback} />;
+  if (feedback) return <AssignmentReview assignment={assignment} feedback={feedback} startInPractice={startInPractice} />;
   return <form onSubmit={submit}>
     <p className="assignment-instruction">Choose one answer for each question. You can review your answers after submitting.</p>
     {assignment.questions.map((item, index) => (
@@ -228,12 +370,18 @@ function TeacherResults({ assignment }: { assignment: Assignment }) {
   </div>;
 }
 
-export function ClassroomDashboard({ role }: { role: Account["role"] }) {
+type StudentClassroomView = {
+  visible: boolean; coachOpen: boolean; showClassroom: () => void; onCoachOpenChange: (open: boolean) => void;
+  voice: CoachVoice;
+};
+
+export function ClassroomDashboard({ role, studentView }: { role: Account["role"]; studentView?: StudentClassroomView }) {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [selected, setSelected] = useState<MaterialSelection | null>(null);
   const [detail, setDetail] = useState<Assignment | PublishedMindMap | null>(null);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const detailPanel = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -256,9 +404,34 @@ export function ClassroomDashboard({ role }: { role: Account["role"] }) {
     return () => controller.abort();
   }, [selected]);
 
-  return <>
+  useEffect(() => {
+    if (selected && studentView?.visible) detailPanel.current?.focus();
+  }, [selected, studentView?.visible]);
+
+  function openMaterial(selection: MaterialSelection) {
+    if (studentView) {
+      studentView.onCoachOpenChange(false);
+      studentView.showClassroom();
+      window.scrollTo(0, 0);
+    }
+    setDetail(null);
+    setError("");
+    setSelected(selection);
+  }
+
+  function recordSubmission(id: string, feedback: Feedback) {
+    setDashboard((current) => current && {
+      ...current,
+      assignments: current.assignments.map((item) => item.id === id
+        ? { ...item, score: feedback.score, submitted_at: feedback.submitted_at } : item),
+    });
+    setRefresh((value) => value + 1);
+    studentView?.onCoachOpenChange(true);
+  }
+
+  const classroomContent = <>
     {error && <p className="message error" role="alert">{error}</p>}
-    {selected ? <section className="panel assignment-detail">
+    {selected ? <section ref={detailPanel} tabIndex={-1} className="panel assignment-detail">
       <button type="button" className="text-button" onClick={() => { setSelected(null); setDetail(null); setError(""); }}>Back to classroom</button>
       {detail && "branches" in detail ? <>
         <h2>{detail.title}</h2>
@@ -269,7 +442,8 @@ export function ClassroomDashboard({ role }: { role: Account["role"] }) {
         <h2>{detail.title}</h2>
         <p className="assignment-meta">{detail.subject} · {detail.grade} · {detail.questions.length} questions</p>
         {role === "teacher" ? <TeacherResults assignment={detail} />
-          : <StudentAssignment key={detail.id} assignment={detail} onSubmitted={() => setRefresh((value) => value + 1)} />}
+          : <StudentAssignment key={detail.id} assignment={detail} startInPractice={selected.kind === "quiz" && !!selected.practice}
+            onSubmitted={(feedback) => recordSubmission(detail.id, feedback)} />}
       </> : !error && <p role="status"><LoaderCircle size={17} className="spin" aria-hidden /> Loading {selected.kind === "quiz" ? "quiz" : "mind map"}…</p>}
     </section> : !dashboard ? !error && <p role="status">Loading classroom…</p>
       : <div className="classroom-list">
@@ -287,7 +461,7 @@ export function ClassroomDashboard({ role }: { role: Account["role"] }) {
               <div><h3>{item.title}</h3><p>{item.subject} · {item.question_count} questions</p></div>
               <div className="classroom-row-action">
                 <span>{role === "teacher" ? `${item.submissions} submitted` : item.submitted_at ? `${item.score} / ${item.question_count}` : "To do"}</span>
-                <button type="button" className="button secondary" onClick={() => { setSelected({ id: item.id, kind: "quiz" }); setError(""); }}>
+                <button type="button" className="button secondary" onClick={() => openMaterial({ id: item.id, kind: "quiz" })}>
                   {role === "teacher" ? "Results" : item.submitted_at ? "Review quiz" : "Start quiz"}
                 </button>
               </div>
@@ -296,7 +470,7 @@ export function ClassroomDashboard({ role }: { role: Account["role"] }) {
               <span className="heading-icon muted"><Network size={19} aria-hidden /></span>
               <div><h3>{item.title}</h3><p>{item.subject} · Mind map</p></div>
               <div className="classroom-row-action">
-                <button type="button" className="button secondary" onClick={() => { setSelected({ id: item.id, kind: "mind-map" }); setError(""); }}>
+                <button type="button" className="button secondary" onClick={() => openMaterial({ id: item.id, kind: "mind-map" })}>
                   Open mind map
                 </button>
               </div>
@@ -305,28 +479,40 @@ export function ClassroomDashboard({ role }: { role: Account["role"] }) {
         })}
       </div>}
   </>;
+
+  return <>
+    <div hidden={studentView?.visible === false}>{classroomContent}</div>
+    {studentView && dashboard && <StudentCoach dashboard={dashboard} open={studentView.coachOpen}
+      onOpenChange={studentView.onCoachOpenChange} onOpen={openMaterial} voice={studentView.voice} />}
+  </>;
 }
 
 export function StudentClassroom({ account, onSignOut }: { account: Account; onSignOut: () => void }) {
   const [view, setView] = useState<"classroom" | "tutor">("classroom");
+  const [coachOpen, setCoachOpen] = useState(true);
+  const voice = useCoachVoice(setCoachOpen);
   return <div className="student-shell">
     <header className="student-topbar">
       <div className="brand"><span className="brand-icon"><GraduationCap size={23} /></span>Lesson Studio</div>
-      <button type="button" className="button secondary" onClick={onSignOut}><LogOut size={17} aria-hidden /> Sign out</button>
+      <button type="button" className="button secondary" onClick={() => { voice.disable(); onSignOut(); }}>
+        <LogOut size={17} aria-hidden /> Sign out
+      </button>
     </header>
     <main className="student-main">
       <nav className="student-navigation" aria-label="Student workspace">
         <button type="button" className="button secondary" aria-current={view === "classroom" ? "page" : undefined}
           onClick={() => setView("classroom")}><ClipboardList size={17} aria-hidden /> My classroom</button>
         <button type="button" className="button secondary" aria-current={view === "tutor" ? "page" : undefined}
-          onClick={() => setView("tutor")}><Headphones size={17} aria-hidden /> AI Personal Tutor</button>
+          onClick={() => { setView("tutor"); setCoachOpen(false); }}><Headphones size={17} aria-hidden /> AI Personal Tutor</button>
       </nav>
       <header className="page-intro">
         <h1>{view === "tutor" ? "AI Personal Tutor" : `${account.name}'s classroom`}</h1>
         <p>{view === "tutor" ? "Get an explanation, a hint, or feedback on your work using your classroom textbook."
           : "Take assigned quizzes, review your scores, and explore shared mind maps."}</p>
       </header>
-      {view === "tutor" ? <StudentTutor /> : <ClassroomDashboard role="student" />}
+      {view === "tutor" && <StudentTutor onUseAudio={voice.disable} />}
+      <ClassroomDashboard role="student" studentView={{ visible: view === "classroom", coachOpen,
+        showClassroom: () => setView("classroom"), onCoachOpenChange: setCoachOpen, voice }} />
     </main>
   </div>;
 }

@@ -11,13 +11,14 @@ from . import ai, db, ocr
 from .library import BookError
 
 log = logging.getLogger(__name__)
-JOB_FIELDS = "id, title, subject, status, pages_read, page_count, book_id, error"
+JOB_FIELDS = "id, title, subject, grade, status, pages_read, page_count, book_id, error"
 
 
 class IndexJob(BaseModel):
     id: UUID
     title: str
     subject: str
+    grade: str | None
     status: Literal["queued", "reading", "indexing", "ready", "failed"]
     pages_read: int
     page_count: int
@@ -42,30 +43,33 @@ def initialize():
                 created_at timestamptz NOT NULL DEFAULT now()
             )
         """)
+        connection.execute("ALTER TABLE book_index_jobs ADD COLUMN IF NOT EXISTS grade text")
         connection.execute("""
-            CREATE UNIQUE INDEX IF NOT EXISTS active_book_index_job
-            ON book_index_jobs (account_id, subject, file_hash, embedding_profile)
+            CREATE UNIQUE INDEX IF NOT EXISTS active_book_index_job_grade
+            ON book_index_jobs (account_id, subject, file_hash, embedding_profile, grade) NULLS NOT DISTINCT
             WHERE status IN ('queued', 'reading', 'indexing')
         """)
+        connection.execute("DROP INDEX IF EXISTS active_book_index_job")
 
 
-def queue_book(account_id, title, filename, subject, file_hash, profile, data, page_count) -> IndexJob:
+def queue_book(account_id, title, filename, subject, file_hash, profile, data, page_count, *, grade=None) -> IndexJob:
     with db.connect() as connection:
         row = connection.execute(
             f"""INSERT INTO book_index_jobs
-                (account_id, title, filename, subject, file_hash, embedding_profile, file_data, page_count)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (account_id, subject, file_hash, embedding_profile)
+                (account_id, title, filename, subject, file_hash, embedding_profile, file_data, page_count, grade)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (account_id, subject, file_hash, embedding_profile, grade)
                 WHERE status IN ('queued', 'reading', 'indexing') DO NOTHING
                 RETURNING {JOB_FIELDS}""",
-            (account_id, title, filename, subject, file_hash, profile, data, page_count),
+            (account_id, title, filename, subject, file_hash, profile, data, page_count, grade),
         ).fetchone()
         if row is None:
             row = connection.execute(
                 f"""SELECT {JOB_FIELDS} FROM book_index_jobs
                     WHERE account_id = %s AND subject = %s AND file_hash = %s AND embedding_profile = %s
+                    AND grade IS NOT DISTINCT FROM %s
                     ORDER BY created_at DESC LIMIT 1""",
-                (account_id, subject, file_hash, profile),
+                (account_id, subject, file_hash, profile, grade),
             ).fetchone()
     return IndexJob.model_validate(row)
 
@@ -101,7 +105,9 @@ def process_job(connection, job):
         profile = ai.embedding_profile()
         if job["embedding_profile"] != profile:
             raise BookError("The embedding provider changed. Upload the scan again with the current provider.")
-        book = db.find_book(job["subject"], job["file_hash"], profile)
+        book = db.find_book(
+            job["subject"], job["file_hash"], profile, grade=job["grade"], original=job["file_data"],
+        )
         if book is None:
             passages = ocr.extract_scanned_book(job["file_data"], job["filename"], update_progress)
             connection.execute("UPDATE book_index_jobs SET status = 'indexing' WHERE id = %s", (job["id"],))
@@ -109,6 +115,7 @@ def process_job(connection, job):
             embeddings = ai.embed([passage.text for passage in passages])
             book, _ = db.save_book(
                 job["subject"], job["title"], job["filename"], job["file_hash"], profile, passages, embeddings,
+                grade=job["grade"], original=job["file_data"],
             )
         finish("ready", book_id=book["id"])
     except DatabaseError:

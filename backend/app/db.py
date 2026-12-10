@@ -5,6 +5,11 @@ import psycopg
 from psycopg.rows import dict_row
 
 BOOK_FIELDS = "id, subject, title, filename, chunk_count, created_at"
+BOOK_DETAILS = f"""
+    {BOOK_FIELDS},
+    ARRAY(SELECT grade FROM book_grades WHERE book_id = books.id ORDER BY grade) AS grades,
+    EXISTS (SELECT 1 FROM book_files WHERE book_id = books.id) AS has_original
+"""
 
 
 @contextmanager
@@ -40,6 +45,19 @@ def initialize():
             )
         """)
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS book_grades (
+                book_id uuid NOT NULL REFERENCES books (id) ON DELETE CASCADE,
+                grade text NOT NULL,
+                PRIMARY KEY (book_id, grade)
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS book_files (
+                book_id uuid PRIMARY KEY REFERENCES books (id) ON DELETE CASCADE,
+                file_data bytea NOT NULL
+            )
+        """)
+        connection.execute("""
             ALTER TABLE books ADD COLUMN IF NOT EXISTS embedding_profile text NOT NULL
             DEFAULT 'openai:text-embedding-3-small'
         """)
@@ -58,21 +76,71 @@ def initialize():
 
 def list_books(profile):
     with connect() as connection:
-        return connection.execute(
-            f"SELECT {BOOK_FIELDS} FROM books WHERE embedding_profile = %s ORDER BY created_at DESC",
-            (profile,),
-        ).fetchall()
+        return connection.execute(f"""
+            SELECT {BOOK_DETAILS}
+            FROM books WHERE embedding_profile = %s ORDER BY created_at DESC, id
+        """, (profile,)).fetchall()
 
 
-def find_book(subject, file_hash, profile):
+def read_book_file(book_id, profile):
     with connect() as connection:
-        return connection.execute(
-            f"SELECT {BOOK_FIELDS} FROM books WHERE subject = %s AND file_hash = %s AND embedding_profile = %s",
-            (subject, file_hash, profile),
+        return connection.execute("""
+            SELECT b.filename, f.file_data
+            FROM books AS b JOIN book_files AS f ON f.book_id = b.id
+            WHERE b.id = %s AND b.embedding_profile = %s
+        """, (book_id, profile)).fetchone()
+
+
+def read_book_passages(book_id, profile, offset, limit):
+    with connect() as connection:
+        return connection.execute("""
+            SELECT b.chunk_count, p.page, p.ordinal + 1 AS passage, p.content AS text
+            FROM books AS b JOIN passages AS p ON p.book_id = b.id
+            WHERE b.id = %s AND b.embedding_profile = %s AND p.ordinal >= %s
+            ORDER BY p.ordinal
+            LIMIT %s
+        """, (book_id, profile, offset, limit)).fetchall()
+
+
+def _find_book(connection, subject, file_hash, profile):
+    return connection.execute(
+        f"SELECT {BOOK_FIELDS} FROM books WHERE subject = %s AND file_hash = %s AND embedding_profile = %s",
+        (subject, file_hash, profile),
+    ).fetchone()
+
+
+def _with_book_details(connection, book, grade, original):
+    if book is None:
+        return None
+    book_id = book["id"]
+    if grade is not None:
+        connection.execute(
+            "INSERT INTO book_grades (book_id, grade) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            (book_id, grade),
+        )
+    if original is not None:
+        connection.execute(
+            "INSERT INTO book_files (book_id, file_data) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            (book_id, original),
+        )
+    return connection.execute(f"SELECT {BOOK_DETAILS} FROM books WHERE id = %s", (book_id,)).fetchone()
+
+
+def find_book(subject, file_hash, profile, *, grade=None, original=None):
+    with connect() as connection:
+        return _with_book_details(connection, _find_book(connection, subject, file_hash, profile), grade, original)
+
+
+def assign_book_grade(book_id, profile, grade):
+    with connect() as connection:
+        book = connection.execute(
+            f"SELECT {BOOK_FIELDS} FROM books WHERE id = %s AND embedding_profile = %s",
+            (book_id, profile),
         ).fetchone()
+        return _with_book_details(connection, book, grade, None)
 
 
-def save_book(subject, title, filename, file_hash, profile, passages, embeddings):
+def save_book(subject, title, filename, file_hash, profile, passages, embeddings, *, grade=None, original=None):
     with connect() as connection:
         book = connection.execute(
             f"""
@@ -84,10 +152,8 @@ def save_book(subject, title, filename, file_hash, profile, passages, embeddings
             (subject, title, filename, file_hash, profile, len(passages)),
         ).fetchone()
         if book is None:
-            return connection.execute(
-                f"SELECT {BOOK_FIELDS} FROM books WHERE subject = %s AND file_hash = %s AND embedding_profile = %s",
-                (subject, file_hash, profile),
-            ).fetchone(), True
+            existing = _find_book(connection, subject, file_hash, profile)
+            return _with_book_details(connection, existing, grade, original), True
         with connection.cursor() as cursor:
             cursor.executemany(
                 """
@@ -99,14 +165,19 @@ def save_book(subject, title, filename, file_hash, profile, passages, embeddings
                     for ordinal, (passage, embedding) in enumerate(zip(passages, embeddings, strict=True))
                 ],
             )
-        return book, False
+        return _with_book_details(connection, book, grade, original), False
 
 
-def search(subject, book_id, profile, embedding):
+def search(subject, book_id, profile, embedding, *, grade=None):
     book_filter = "AND b.id = %s" if book_id else ""
+    grade_filter = """
+        AND EXISTS (SELECT 1 FROM book_grades WHERE book_id = b.id AND grade = %s)
+    """ if grade is not None else ""
     parameters = [str(embedding), subject, profile]
     if book_id:
         parameters.append(book_id)
+    if grade is not None:
+        parameters.append(grade)
     with connect() as connection:
         return connection.execute(
             f"""
@@ -114,7 +185,7 @@ def search(subject, book_id, profile, embedding):
                    p.embedding <=> %s::vector AS distance
             FROM books AS b
             JOIN passages AS p ON p.book_id = b.id
-            WHERE b.subject = %s AND b.embedding_profile = %s {book_filter}
+            WHERE b.subject = %s AND b.embedding_profile = %s {book_filter} {grade_filter}
             ORDER BY distance, b.id, p.ordinal
             LIMIT 8
             """,

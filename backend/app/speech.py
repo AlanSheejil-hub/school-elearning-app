@@ -1,8 +1,12 @@
 from functools import lru_cache
 from io import BytesIO
+from pathlib import Path
+from subprocess import SubprocessError, run
+from tempfile import TemporaryDirectory
 from threading import Lock
 from typing import Literal
 import logging
+import re
 
 import av
 import numpy as np
@@ -15,6 +19,7 @@ MAX_AUDIO_SECONDS = 32
 log = logging.getLogger(__name__)
 model_lock = Lock()
 SpeechLanguage = Literal["en", "ta", "mixed"]
+COACH_WAKE_PHRASE = re.compile(r"^\W*hey\W+coach\b[\W_]*", re.IGNORECASE)
 
 
 @lru_cache(maxsize=1)
@@ -55,7 +60,7 @@ def decode(data: bytes):
     return np.concatenate(frames).astype(np.float32) / 32768.0
 
 
-def transcribe(data: bytes, language: SpeechLanguage = "en") -> str:
+def transcribe(data: bytes, language: SpeechLanguage = "en", *, allow_silence: bool = False) -> str:
     waveform = decode(data)
     mixed = language == "mixed"
     try:
@@ -69,6 +74,26 @@ def transcribe(data: bytes, language: SpeechLanguage = "en") -> str:
     except (RuntimeError, OSError, ValueError) as exc:
         log.exception("Local transcription failed")
         raise HTTPException(503, "Speech recognition is unavailable. You can still type your question.") from exc
-    if len(text) < 3:
+    if len(text) < 3 and not allow_silence:
         raise HTTPException(422, "No clear speech was detected. Try speaking again or type your question.")
     return text[:500]
+
+
+def coach_wake(data: bytes) -> dict:
+    text = transcribe(data, allow_silence=True)
+    match = COACH_WAKE_PHRASE.match(text)
+    return {"activated": match is not None, "question": text[match.end():].strip() if match else ""}
+
+
+def synthesize_coach_answer(text: str) -> bytes:
+    try:
+        with TemporaryDirectory() as directory:
+            audio = Path(directory) / "answer.wav"
+            run(
+                ["espeak-ng", "-v", "en-us", "-s", "157", "-p", "46", "-w", str(audio), "--stdin"],
+                input=text.encode("utf-8"), capture_output=True, check=True, timeout=12,
+            )
+            return audio.read_bytes()
+    except (OSError, SubprocessError) as exc:
+        log.warning("Coach speech generation is unavailable: %s", exc)
+        raise HTTPException(503, "The coach’s audio voice is unavailable.") from exc

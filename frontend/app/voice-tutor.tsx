@@ -24,8 +24,8 @@ const phaseText: Record<Phase, string> = {
 };
 const languageNames: Record<TutorLanguage, string> = { en: "English", ta: "Tamil" };
 
-export function VoiceTutor({ subject, bookId, grade, ready, classroomId }: {
-  subject: string; bookId: string; grade: string; ready: boolean; classroomId?: string;
+export function VoiceTutor({ subject, bookId, grade, ready, classroomId, onUseAudio }: {
+  subject: string; bookId: string; grade: string; ready: boolean; classroomId?: string; onUseAudio?: () => void;
 }) {
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -85,6 +85,7 @@ export function VoiceTutor({ subject, bookId, grade, ready, classroomId }: {
     stopSpeech();
     const voice = voiceFor(answerLanguage);
     if (!voice) return;
+    onUseAudio?.();
     const message = new SpeechSynthesisUtterance(answer);
     message.voice = voice;
     message.lang = voice.lang;
@@ -111,6 +112,7 @@ export function VoiceTutor({ subject, bookId, grade, ready, classroomId }: {
       setError("Microphone recording is unavailable in this browser. Type your question instead.");
       return;
     }
+    onUseAudio?.();
     stopSpeech();
     setError("");
     setPhase("requesting");

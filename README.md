@@ -1,6 +1,6 @@
 # Lesson Studio
 
-Upload a textbook by subject and use its passages to generate study notes, worksheets, quizzes, flashcards, lesson plans, comparison charts, question papers, and mind maps. Uploads can be a text PDF, scanned PDF, JPG or PNG page image, or UTF-8 text file. Drafts cite the book and page or passage used for each section. Quizzes can be scored in the browser, and generated study notes can be translated into Tamil.
+Upload a textbook by grade and subject and use its passages to generate study notes, worksheets, quizzes, flashcards, lesson plans, comparison charts, question papers, and mind maps. Uploads can be a text PDF, scanned PDF, JPG or PNG page image, or UTF-8 text file. Drafts cite the book and page or passage used for each section. Quizzes can be scored in the browser, and generated study notes can be translated into Tamil.
 
 ## Run locally
 
@@ -8,7 +8,7 @@ Upload a textbook by subject and use its passages to generate study notes, works
 2. Copy `.env.example` to `.env` and configure the AI provider below.
 3. Run `docker compose up --build` and open [Lesson Studio](http://localhost:3000). The [FastAPI reference](http://localhost:8000/docs) is also available.
 
-The database volume keeps indexed books between restarts. Scanned books are read in the background using local Tesseract with English and Tamil language packs. The Book Library shows when a scan is ready or needs a clearer file. The app stores extracted passages and embeddings in PostgreSQL and discards the original file after processing. Drafts stay in the current browser view and can be copied or printed.
+The database volume keeps original textbook files, extracted passages, and embeddings between restarts. Scanned books are read in the background using local Tesseract with English and Tamil language packs. The Book Library shows when a scan is ready or needs a clearer file. Select **View** beside a book to open its original file or read the indexed passages in order. Drafts stay in the current browser view and can be copied or printed.
 
 ### Set up the demo on a MacBook
 
@@ -27,10 +27,12 @@ The library shows books indexed with the selected embedding model. If you switch
 
 ## Try the client demo
 
-1. On the sign-in screen, choose **Teacher demo** and upload [photosynthesis.txt](examples/photosynthesis.txt) under **Science** if it isn't already indexed.
-2. Select the book, choose **Grade 7**, and enter `How photosynthesis works`. Generate a **Quiz**, answer each question, and select **Check answers** for a score.
+1. On the sign-in screen, choose **Teacher demo**. In **Content studio**, select **Science**. If **Grade 7** is available, select it and choose the School Science Reader under **Auto**. You can also use **Manual upload** to add [photosynthesis.txt](examples/photosynthesis.txt) for **Grade 7**.
+2. Enter `How photosynthesis works`. Generate a **Quiz**, answer each question, and select **Check answers** for a score.
 3. Generate **Study notes** for the same topic and select **Translate to Tamil**. Use **Show original** to switch back while keeping the textbook references.
 4. Select **Comparison chart** and enter `Photosynthesis vs. cellular respiration`. Open a source link to see the excerpt used for that row.
+
+The grade picker lists grades with a ready textbook for the selected subject. If the subject has no ready textbooks with a grade, choose **Manual upload** and set the grade in the upload form. For an existing textbook with no grade, open **Book library** and select **Set grade** to use its existing passages.
 
 ### Assessment difficulty and mind maps
 
@@ -57,6 +59,8 @@ Students earn 10 XP per submitted quiz plus 5 XP per correct answer. Their dashb
 ### Student personal tutor
 
 As a teacher, open **Book library**, select **Tutor access** on a textbook, and enable the classroom. As a student, open **AI Personal Tutor** and select the shared textbook. Choose **English**, **தமிழ்**, or **Tamil + English → English**, then type or record a question. In mixed mode, the recording becomes an editable English transcript and the tutor answers in English. The tutor can explain a concept, give a hint, or check your work using the classroom grade and textbook citations. Removing access blocks new tutor requests for that book.
+
+From the student Study Coach, choose **Enable voice** and allow microphone access. Say **Hey Coach**, then ask an English question. The coach’s audio meter reacts while it listens. It answers from a shared textbook and speaks with a robot voice while its mouth follows the audio. Docker includes the eSpeak NG voice. Native backend setups can install `espeak-ng` or use an available English device voice. While enabled, Lesson Studio checks short speech clips on its server for the wake phrase. Select **Turn off voice** to release the microphone. Leaving the tab also switches voice mode off.
 
 ### Voice tutor demo
 

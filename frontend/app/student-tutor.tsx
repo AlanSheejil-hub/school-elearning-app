@@ -12,7 +12,7 @@ export type TutorCatalog = {
 };
 type StudentCatalog = TutorCatalog & { service_error: string | null };
 
-export function StudentTutor() {
+export function StudentTutor({ onUseAudio }: { onUseAudio?: () => void }) {
   const [catalog, setCatalog] = useState<StudentCatalog | null>(null);
   const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
@@ -64,7 +64,7 @@ export function StudentTutor() {
         </div>
       </section>
       {book && classroom && <VoiceTutor key={selected} subject={book.subject} bookId={book.id} grade={classroom.grade}
-        classroomId={classroom.id} ready={!catalog.service_error} />}
+        classroomId={classroom.id} ready={!catalog.service_error} onUseAudio={onUseAudio} />}
     </div>
   </>;
 }
