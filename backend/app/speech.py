@@ -1,23 +1,24 @@
 from functools import lru_cache
 from io import BytesIO
-from pathlib import Path
-from subprocess import SubprocessError, run
-from tempfile import TemporaryDirectory
+from os import getenv
 from threading import Lock
 from typing import Literal
 import logging
 import re
+import wave
 
 import av
 import numpy as np
 from faster_whisper import WhisperModel
 from fastapi import HTTPException
+from piper_tts import PiperVoice, SynthesisConfig
 
 MAX_AUDIO_BYTES = 5 * 1024 * 1024
 SAMPLE_RATE = 16000
 MAX_AUDIO_SECONDS = 32
 log = logging.getLogger(__name__)
 model_lock = Lock()
+coach_voice_lock = Lock()
 SpeechLanguage = Literal["en", "ta", "mixed"]
 COACH_WAKE_PHRASE = re.compile(r"^\W*hey\W+coach\b[\W_]*", re.IGNORECASE)
 
@@ -85,15 +86,21 @@ def coach_wake(data: bytes) -> dict:
     return {"activated": match is not None, "question": text[match.end():].strip() if match else ""}
 
 
+@lru_cache(maxsize=1)
+def load_coach_voice() -> PiperVoice:
+    return PiperVoice.load(getenv("COACH_VOICE_MODEL", "/opt/coach-voice/en_US-john-medium.onnx"))
+
+
 def synthesize_coach_answer(text: str) -> bytes:
+    audio = BytesIO()
     try:
-        with TemporaryDirectory() as directory:
-            audio = Path(directory) / "answer.wav"
-            run(
-                ["espeak-ng", "-v", "en-us", "-s", "157", "-p", "46", "-w", str(audio), "--stdin"],
-                input=text.encode("utf-8"), capture_output=True, check=True, timeout=12,
-            )
-            return audio.read_bytes()
-    except (OSError, SubprocessError) as exc:
-        log.warning("Coach speech generation is unavailable: %s", exc)
+        with coach_voice_lock:
+            voice = load_coach_voice()
+            with wave.open(audio, "wb") as output:
+                voice.synthesize_wav(
+                    text, output, syn_config=SynthesisConfig(length_scale=1.13, sentence_silence=0.28, volume=0.9),
+                )
+    except Exception as exc:
+        log.exception("Coach speech generation is unavailable")
         raise HTTPException(503, "The coach’s audio voice is unavailable.") from exc
+    return audio.getvalue()

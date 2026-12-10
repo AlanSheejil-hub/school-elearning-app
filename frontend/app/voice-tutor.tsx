@@ -3,6 +3,7 @@
 import { BookOpenText, Headphones, LoaderCircle, Mic, Send, Square, Volume2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, locationLabel, type Source } from "./api-client";
+import { loadSimulation, simulationIntent, type SimulationLesson } from "./simulation-lesson";
 
 type Reply = { answer: string; sources: Source[] };
 type TutorLanguage = "en" | "ta";
@@ -24,8 +25,9 @@ const phaseText: Record<Phase, string> = {
 };
 const languageNames: Record<TutorLanguage, string> = { en: "English", ta: "Tamil" };
 
-export function VoiceTutor({ subject, bookId, grade, ready, classroomId, onUseAudio }: {
+export function VoiceTutor({ subject, bookId, grade, ready, classroomId, onUseAudio, onOpenSimulation }: {
   subject: string; bookId: string; grade: string; ready: boolean; classroomId?: string; onUseAudio?: () => void;
+  onOpenSimulation?: (lesson: SimulationLesson) => void;
 }) {
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -42,6 +44,7 @@ export function VoiceTutor({ subject, bookId, grade, ready, classroomId, onUseAu
   const utterance = useRef<SpeechSynthesisUtterance>(null);
   const transcript = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const previousTopic = useRef("");
   const voiceFor = (code: TutorLanguage) => voices.find((item) => item.lang.toLowerCase().split(/[-_]/)[0] === code);
   const answerLanguage = language === "ta" ? "ta" : "en";
   const currentVoice = voiceFor(answerLanguage);
@@ -185,6 +188,20 @@ export function VoiceTutor({ subject, bookId, grade, ready, classroomId, onUseAu
     setError("");
     setPhase("answering");
     try {
+      if (classroomId && onOpenSimulation) {
+        const simulation = simulationIntent(nextQuestion, previousTopic.current);
+        if (simulation) {
+          if (simulation.topic.length < 3) throw new Error("What textbook topic would you like to see in a simulation?");
+          onUseAudio?.();
+          const lesson = await loadSimulation(classroomId, bookId, simulation.topic, signal);
+          if (!signal.aborted) {
+            previousTopic.current = simulation.topic;
+            setQuestion("");
+            onOpenSimulation(lesson);
+          }
+          return;
+        }
+      }
       const context = classroomId ? { classroom_id: classroomId, book_id: bookId, mode, language }
         : { subject, book_id: bookId || null, grade };
       const reply = await api<Reply>(classroomId ? "student-tutor" : "tutor", {
@@ -195,6 +212,7 @@ export function VoiceTutor({ subject, bookId, grade, ready, classroomId, onUseAu
         }),
       });
       if (signal.aborted) return;
+      previousTopic.current = nextQuestion;
       setTurns((current) => [...current, { ...reply, question: nextQuestion, language: answerLanguage }]);
       setQuestion("");
       if (autoPlay) play(reply.answer, turns.length, answerLanguage);
@@ -210,7 +228,7 @@ export function VoiceTutor({ subject, bookId, grade, ready, classroomId, onUseAu
       <div className="panel-heading">
         <span className="heading-icon muted"><Headphones size={19} aria-hidden /></span>
         <div><h2 id="voice-heading">{classroomId ? "Study conversation" : "Ask your textbook"}</h2>
-          <p>{classroomId ? "Ask in English, Tamil, or both and check answers against the textbook sources."
+          <p>{classroomId ? "Ask about your textbook, or ask to see a topic in a simulation."
             : "Ask in English and review the answer and its sources."}</p></div>
         {classroomId && <div className="voice-languages" role="group" aria-label="Tutor language">
           <button type="button" aria-pressed={language === "en"} disabled={phase !== "idle"}

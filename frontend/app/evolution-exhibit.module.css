@@ -1,0 +1,104 @@
+.board {
+  display: grid;
+  width: 100%;
+  min-height: 100%;
+  padding: clamp(7px, 1.2vw, 14px);
+  border: 1px solid #96e5b884;
+  border-radius: 18px;
+  container-type: inline-size;
+  background: #152d23;
+  color: #effbef;
+  text-align: center;
+  box-shadow: 0 12px 42px #03100c8f;
+}
+.board canvas { display: block; width: 100%; height: auto; object-fit: contain; }
+.boardTitle { display: inline-flex; justify-self: center; align-items: center; gap: 6px; font-size: clamp(.65rem, 3.6cqw, .94rem); font-weight: 700; }
+.boardTitle svg { flex: 0 0 auto; }
+.bark {
+  --lichen-bark: radial-gradient(ellipse at 18% 35%, #c4d5a2 0 6%, #91a57788 9%, transparent 19%),
+    radial-gradient(ellipse at 56% 55%, #afbb8b 0 9%, #909e70a9 12%, transparent 25%),
+    radial-gradient(ellipse at 83% 32%, #c3cb99 0 4%, #a3aa7a90 9%, transparent 27%),
+    repeating-linear-gradient(96deg, #4d4e3b90 0 2px, transparent 3px 12px, #7b7d5477 15px 30px), #aeaf89;
+  position: relative;
+  isolation: isolate;
+  align-content: center;
+  gap: 8px;
+  background: var(--lichen-bark);
+}
+.bark[data-evolution-visual="moths_soot"] {
+  background: radial-gradient(ellipse at 58% 55%, #4b5147 3%, transparent 68%),
+    repeating-linear-gradient(96deg, #373d34 0 2px, transparent 4px 10px, #41483b70 11px 19px), #252b27;
+}
+.bark[data-evolution-visual="moths_soot"][data-demonstrated="true"]::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--lichen-bark);
+  opacity: 0;
+  content: "";
+  animation: soot-darkens-bark 1.65s both;
+}
+.bark .boardTitle, .moth strong, .contrast { border-radius: 6px; background: #14291eee; color: #f1f9e9; padding: 2px 5px; }
+.mothPair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); justify-items: center; gap: 8px; }
+.moth { position: relative; display: grid; grid-template-rows: auto min-content min-content; width: 100%; justify-items: center; gap: 2px; }
+.moth strong { font-size: clamp(.66rem, 4.1cqw, .91rem); }
+.mothDrawing { position: relative; align-self: end; display: grid; place-items: center; width: min(100%, 153px); }
+.mothDrawing canvas { transform-origin: 50% 50%; }
+.mothDrawing::after { position: absolute; inset: 10% 6%; border: 2px dashed #fbefad; border-radius: 45%; opacity: 0; content: ""; }
+.bark[data-demonstrated="true"] .moth[data-exposed="true"] .mothDrawing::after { animation: reveal-contrast 1.65s both; }
+.bark[data-demonstrated="true"] .moth[data-exposed="true"] canvas { animation: moth-twitch 1.65s both; }
+.contrast { display: inline-flex; align-items: center; justify-content: center; gap: 4px; opacity: 0; font-size: clamp(.55rem, 3.3cqw, .75rem); }
+.contrast svg { flex: 0 0 auto; }
+.bark[data-demonstrated="true"] .contrast { opacity: 1; animation: exhibit-show 1.65s both; }
+.bark[data-demonstrated="true"] .moth[data-exposed="true"] .contrast { background: #fbefad; color: #28301f; }
+
+.population { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: clamp(4px, 2cqw, 12px); }
+.populationCard { display: grid; justify-items: center; align-items: center; height: 100%; gap: 4px; padding: 5px; border-radius: 10px; border: 1px solid #95c9aa48; }
+.populationCard:first-child { background: #4c624a; }
+.populationCard:last-child { background: #222e29; }
+.populationCard canvas { max-width: 145px; }
+.populationCard strong, .ancestor strong, .descendant strong { font-size: clamp(.67rem, 4.4cqw, .98rem); line-height: 1.14; }
+.populationCard > span, .finchText > span, .descendant > span { color: #cee6d2; font-size: clamp(.58rem, 3.55cqw, .8rem); line-height: 1.15; }
+.populationArrow { color: #c3f5ac; }
+.population[data-demonstrated="true"] .populationArrow { animation: population-shift 1.65s both; }
+.population[data-demonstrated="true"] .populationCard:last-child { animation: habitat-glow 1.65s both; }
+
+.island {
+  align-content: center;
+  justify-items: center;
+  gap: 5px;
+  background: radial-gradient(ellipse at 51% 28%, #557b4657 0, transparent 66%),
+    linear-gradient(#122c22, #193b2b 68%, #273a21);
+}
+.ancestor { display: grid; justify-items: center; align-items: center; width: min(100%, 320px); }
+.ancestor canvas { max-width: 168px; }
+.finchText { display: grid; gap: 4px; }
+.finchText > span { display: flex; justify-content: center; align-items: center; gap: 4px; }
+.island[data-evolution-visual="finch_ancestor"][data-demonstrated="true"] .ancestor canvas { animation: beak-bob 1.65s both; }
+.island[data-evolution-visual="finch_branches"] .ancestor { grid-template-columns: min(36%, 86px) 1fr; align-items: center; }
+.branches { display: block; width: 49%; height: 12px; border: 1px solid #b6e88d90; border-bottom: 0; border-radius: 9px 9px 0 0; position: relative; }
+.branches::before { position: absolute; left: 50%; top: -7px; height: 7px; width: 1px; background: #b6e88d90; content: ""; }
+.finchPair { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.descendant { display: grid; justify-items: center; gap: 4px; padding: 3px 2px 6px; border: 1px solid #b5e7a145; border-radius: 9px; background: #102e24bf; }
+.descendant canvas { max-width: 112px; }
+.island[data-demonstrated="true"] .branches { animation: exhibit-show 1.65s both; }
+.island[data-demonstrated="true"] .descendant { animation: branch-spread 1.7s both; --branch-offset: 18px; }
+.island[data-demonstrated="true"] .descendant:last-child { --branch-offset: -18px; }
+
+@keyframes reveal-contrast { 0%, 39% { opacity: 0; transform: scale(1.16); } 70%, 100% { opacity: .95; transform: scale(1); } }
+@keyframes soot-darkens-bark { 0%, 24% { opacity: 1; } 68%, 100% { opacity: 0; } }
+@keyframes moth-twitch { 0%, 46%, 100% { transform: none; } 58% { transform: scaleX(.9) rotate(4deg); } 69% { transform: scaleX(.98) rotate(-2deg); } }
+@keyframes exhibit-show { 0%, 43% { opacity: 0; } 75%, 100% { opacity: 1; } }
+@keyframes population-shift { 0%, 40% { transform: translateX(-4px); opacity: .55; } 83% { transform: translateX(4px); opacity: 1; } 100% { transform: none; } }
+@keyframes habitat-glow { 0%, 38% { opacity: .50; } 76%, 100% { opacity: 1; } }
+@keyframes beak-bob { 0%, 42%, 100% { transform: none; } 68% { transform: rotate(5deg) translate(4px, 2px); } }
+@keyframes branch-spread { 0%, 39% { transform: translateX(var(--branch-offset)); opacity: .5; } 84%, 100% { transform: none; opacity: 1; } }
+
+@media (max-width: 480px) {
+  .board { border-radius: 11px; }
+  .mothPair { gap: 4px; }
+  .contrast svg { display: none; }
+  .island[data-evolution-visual="finch_branches"] { gap: 3px; }
+  .descendant canvas { max-width: 80px; }
+}

@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from psycopg import Error as DatabaseError
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import accounts, ai, classrooms, db, index_jobs, speech
+from . import accounts, ai, classrooms, db, index_jobs, simulations, speech
 from .library import BookError, MAX_CHUNKS, MAX_UPLOAD, Source, build_passages, clean_filename, read_book_pages
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
@@ -155,6 +155,14 @@ class CoachSpeechRequest(BaseModel):
     classroom_id: UUID
     book_id: UUID
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1400)]
+
+
+class StudentSimulationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    classroom_id: UUID
+    book_id: UUID
+    topic: TUTOR_QUESTION
+    previous_scene: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)] | None = None
 
 
 @app.exception_handler(DatabaseError)
@@ -343,6 +351,26 @@ def ask_student_tutor(request: StudentTutorRequest, account: Annotated[dict, Dep
     )
     classrooms.tutor_book_context(account["id"], request.classroom_id, request.book_id, profile)
     return answer
+
+
+@app.post("/api/student-simulation", response_model=simulations.SimulationLesson)
+def student_simulation(request: StudentSimulationRequest, account: Annotated[dict, Depends(accounts.student)]):
+    profile = ai.embedding_profile()
+    access = (account["id"], request.classroom_id, request.book_id, profile)
+    context = classrooms.tutor_book_context(*access)
+    subject = subject_name(context["subject"])
+    query = simulations.evolution_search(subject, request.topic)
+    if query is None:
+        query = request.topic
+    if query == request.topic and request.previous_scene:
+        query = f"{query}\nCurrent scene: {request.previous_scene}"
+    sources = retrieve_sources(context["subject"], request.book_id, query)
+    lesson = simulations.build_simulation(
+        request.classroom_id, request.book_id, request.topic, subject, context["grade"], sources,
+        previous_scene=request.previous_scene,
+    )
+    classrooms.tutor_book_context(*access)
+    return lesson
 
 
 @app.post("/api/transcribe", dependencies=teacher_only)

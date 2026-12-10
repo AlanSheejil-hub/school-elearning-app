@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Source } from "./api-client";
-import { captureSpeech, playCoachAudio, speakCoachAnswer } from "./coach-microphone";
+import { createCoachCapture, narrateCoachText } from "./coach-microphone";
+import { loadSimulation, simulationIntent, type SimulationLesson, type SimulationNarration } from "./simulation-lesson";
 import type { TutorCatalog } from "./student-tutor";
 
 type SharedBook = TutorCatalog["books"][number];
-type Phase = "off" | "starting" | "armed" | "checking" | "listening" | "answering" | "speaking";
+type Phase = "off" | "starting" | "armed" | "checking" | "listening" | "answering" | "speaking" | "simulation";
 type CoachReply = { question: string; answer: string; sources: Source[] };
 
 const wakeWindow = { waitMs: 25000, speechMs: 9000, silenceMs: 720 };
@@ -24,7 +25,10 @@ export function coachBookKey(book: SharedBook) {
   return `${book.classroom_id}/${book.id}`;
 }
 
-export function useCoachVoice(setCoachOpen: (open: boolean) => void) {
+export function useCoachVoice(
+  setCoachOpen: (open: boolean) => void,
+  openSimulation: (lesson: SimulationLesson, narration: SimulationNarration) => void,
+) {
   const [phase, setPhase] = useState<Phase>("off");
   const [books, setBooks] = useState<SharedBook[]>([]);
   const [bookKey, setBookKey] = useState("");
@@ -73,7 +77,7 @@ export function useCoachVoice(setCoachOpen: (open: boolean) => void) {
     if (session.current) return;
     setNote("");
     setReply(null);
-    if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined" || typeof MediaRecorder === "undefined") {
+    if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined" || typeof AudioWorkletNode === "undefined") {
       setNote("Voice activation is unavailable in this browser. You can type in AI Personal Tutor.");
       return;
     }
@@ -92,7 +96,7 @@ export function useCoachVoice(setCoachOpen: (open: boolean) => void) {
     signal.addEventListener("abort", release, { once: true });
 
     try {
-      context = new AudioContext();
+      context = new AudioContext({ sampleRate: 16000 });
       await context.resume();
       const catalog = await api<TutorCatalog & { service_error: string | null }>("student-tutor", { signal });
       signal.throwIfAborted();
@@ -105,78 +109,110 @@ export function useCoachVoice(setCoachOpen: (open: boolean) => void) {
 
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, autoGainControl: true } });
       signal.throwIfAborted();
-      const analyser = context.createAnalyser();
-      analyser.fftSize = 1024;
-      const source = context.createMediaStreamSource(stream);
-      source.connect(analyser);
+      const captureSpeech = await createCoachCapture(context, stream);
+      signal.throwIfAborted();
       const tracks = stream.getAudioTracks();
+      let previousTopic: { book: string; topic: string } | undefined;
 
       while (!signal.aborted) {
         setPhase("armed");
         for (const track of tracks) track.enabled = true;
-        const wakeAudio = await captureSpeech(stream, analyser, signal, wakeWindow, updateMeter);
+        const wakeAudio = await captureSpeech(signal, wakeWindow, updateMeter);
         if (!wakeAudio) continue;
-        for (const track of tracks) track.enabled = false;
         const textbook = selectedBook.current ?? book;
         setPhase("checking");
-        const wake = await api<{ activated: boolean; question: string }>("student-coach-wake", {
-          method: "POST", body: recordingForm(textbook, wakeAudio), signal,
-        });
-        signal.throwIfAborted();
-        if (!wake.activated) continue;
+        let questionWaitStart: number | null = null;
+        const buffer = new AbortController();
+        const discardBuffer = () => buffer.abort();
+        signal.addEventListener("abort", discardBuffer, { once: true });
+        const bufferedQuestion = captureSpeech(buffer.signal,
+          { ...questionWindow, waitFrom: () => questionWaitStart }, updateMeter,
+        ).then((clip) => ({ clip }), (error: unknown) => ({ error }));
 
-        setNote("");
-        setReply(null);
-        setCoachOpen(true);
-        let question = wake.question.trim();
-        if (question.length < 3) {
-          setPhase("listening");
-          for (const track of tracks) track.enabled = true;
-          const questionAudio = await captureSpeech(stream, analyser, signal, questionWindow, updateMeter);
-          for (const track of tracks) track.enabled = false;
-          if (!questionAudio) {
-            setNote("I didn’t hear a question. Say “Hey Coach” to try again.");
-            continue;
-          }
-          setPhase("answering");
-          const body = recordingForm(textbook, questionAudio);
-          body.set("allow_silence", "true");
-          const transcription = await api<{ text: string }>("student-transcribe", {
-            method: "POST", body, signal,
+        let question: string;
+        try {
+          const wake = await api<{ activated: boolean; question: string }>("student-coach-wake", {
+            method: "POST", body: recordingForm(textbook, wakeAudio), signal,
           });
           signal.throwIfAborted();
-          question = transcription.text.trim();
-          if (question.length < 3) {
-            setNote("I didn’t hear a clear question. Say “Hey Coach” to try again.");
+          if (!wake.activated) {
+            setNote("I didn’t recognize the wake phrase. Say “Hey Coach” to try again.");
             continue;
           }
+
+          setNote("");
+          setReply(null);
+          setCoachOpen(true);
+          question = wake.question.trim();
+          if (question.length < 3) {
+            setPhase("listening");
+            questionWaitStart = performance.now();
+            const buffered = await bufferedQuestion;
+            signal.throwIfAborted();
+            if ("error" in buffered) throw buffered.error;
+            if (!buffered.clip) {
+              setNote("I didn’t hear a question. Say “Hey Coach” to try again.");
+              continue;
+            }
+            for (const track of tracks) track.enabled = false;
+            setPhase("answering");
+            const body = recordingForm(textbook, buffered.clip);
+            body.set("allow_silence", "true");
+            const transcription = await api<{ text: string }>("student-transcribe", {
+              method: "POST", body, signal,
+            });
+            signal.throwIfAborted();
+            question = transcription.text.trim();
+            if (question.length < 3) {
+              setNote("I didn’t hear a clear question. Say “Hey Coach” to try again.");
+              continue;
+            }
+          }
+        } finally {
+          signal.removeEventListener("abort", discardBuffer);
+          discardBuffer();
+          for (const track of tracks) track.enabled = false;
         }
 
         setPhase("answering");
+        const textbookKey = coachBookKey(textbook);
+        const simulation = simulationIntent(question, previousTopic?.book === textbookKey ? previousTopic.topic : undefined);
+        if (simulation) {
+          if (simulation.topic.length < 3) {
+            setNote("What textbook topic would you like to see in a simulation?");
+            continue;
+          }
+          try {
+            const lesson = await loadSimulation(textbook.classroom_id, textbook.id, simulation.topic, signal);
+            signal.throwIfAborted();
+            previousTopic = { book: textbookKey, topic: simulation.topic };
+            setPhase("simulation");
+            const narrationContext = context;
+            await new Promise<void>((resolve) => {
+              function finish() {
+                signal.removeEventListener("abort", finish);
+                resolve();
+              }
+              signal.addEventListener("abort", finish, { once: true });
+              openSimulation(lesson, { context: narrationContext, signal, finish });
+            });
+          } catch (error) {
+            if (!signal.aborted) setNote((error as Error).message);
+          }
+          continue;
+        }
+
         const answer = await api<Omit<CoachReply, "question">>("student-tutor", {
           method: "POST", signal, headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ classroom_id: textbook.classroom_id, book_id: textbook.id, question, language: "en" }),
         });
         signal.throwIfAborted();
+        previousTopic = { book: textbookKey, topic: question };
         setReply({ ...answer, question });
-        const startSpeaking = () => setPhase("speaking");
-        try {
-          const audio = await fetch("/api/student-coach-speech", {
-            method: "POST", signal, headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ classroom_id: textbook.classroom_id, book_id: textbook.id, text: answer.answer }),
-          });
-          if (!audio.ok) throw new Error("Coach audio is unavailable.");
-          await playCoachAudio(context, await audio.arrayBuffer(), signal, startSpeaking, updateMeter);
-        } catch {
-          signal.throwIfAborted();
-          const spoken = await speakCoachAnswer(answer.answer, signal, () => {
-            startSpeaking();
-            updateMeter(0.055);
-          });
-          signal.throwIfAborted();
-          updateMeter(0);
-          if (!spoken) setNote("The spoken reply couldn’t play. You can read the answer above.");
-        }
+        const spoken = await narrateCoachText(context, { classroom_id: textbook.classroom_id, book_id: textbook.id },
+          answer.answer, signal, () => setPhase("speaking"), updateMeter);
+        signal.throwIfAborted();
+        if (!spoken) setNote("The spoken reply couldn’t play. You can read the answer above.");
       }
     } catch (failure) {
       if (!signal.aborted) {

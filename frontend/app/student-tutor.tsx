@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api-client";
 import { SelectField } from "./select-field";
 import { VoiceTutor } from "./voice-tutor";
+import type { SimulationLesson } from "./simulation-lesson";
 
 export type TutorCatalog = {
   classrooms: { id: string; name: string; grade: string }[];
@@ -12,7 +13,9 @@ export type TutorCatalog = {
 };
 type StudentCatalog = TutorCatalog & { service_error: string | null };
 
-export function StudentTutor({ onUseAudio }: { onUseAudio?: () => void }) {
+export function StudentTutor({ onUseAudio, onOpenSimulation }: {
+  onUseAudio?: () => void; onOpenSimulation: (lesson: SimulationLesson) => void;
+}) {
   const [catalog, setCatalog] = useState<StudentCatalog | null>(null);
   const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
@@ -64,7 +67,7 @@ export function StudentTutor({ onUseAudio }: { onUseAudio?: () => void }) {
         </div>
       </section>
       {book && classroom && <VoiceTutor key={selected} subject={book.subject} bookId={book.id} grade={classroom.grade}
-        classroomId={classroom.id} ready={!catalog.service_error} onUseAudio={onUseAudio} />}
+        classroomId={classroom.id} ready={!catalog.service_error} onUseAudio={onUseAudio} onOpenSimulation={onOpenSimulation} />}
     </div>
   </>;
 }

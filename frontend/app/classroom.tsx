@@ -11,6 +11,8 @@ import { StudentTutor } from "./student-tutor";
 import { earnedQuizXP, StudentProgress } from "./student-progress";
 import coachAvatar from "./study-coach.webp";
 import { coachBookKey, useCoachVoice, type CoachVoice } from "./use-coach-voice";
+import type { SimulationLesson, SimulationNarration } from "./simulation-lesson";
+import { SimulationWorld } from "./simulation-world";
 
 export type PublishableQuestion = { question: string; choices: string[]; correct_choice: number; source_ids: number[] };
 type Question = Pick<PublishableQuestion, "question" | "choices">;
@@ -79,8 +81,9 @@ function studySuggestion({ assignments, mind_maps }: Dashboard): CoachSuggestion
 }
 
 const coachVoiceStatus: Record<CoachVoice["phase"], string> = {
-  off: "", starting: "Preparing microphone…", armed: "Say “Hey Coach”", checking: "Say “Hey Coach”",
+  off: "", starting: "Preparing microphone…", armed: "Say “Hey Coach”", checking: "Checking wake phrase…",
   listening: "Listening… Ask your question.", answering: "Looking up the answer…", speaking: "Reading the answer aloud…",
+  simulation: "Listening will resume when you exit the simulation.",
 };
 
 function StudentCoach({ dashboard, open, onOpenChange, onOpen, voice }: {
@@ -490,7 +493,27 @@ export function ClassroomDashboard({ role, studentView }: { role: Account["role"
 export function StudentClassroom({ account, onSignOut }: { account: Account; onSignOut: () => void }) {
   const [view, setView] = useState<"classroom" | "tutor">("classroom");
   const [coachOpen, setCoachOpen] = useState(true);
-  const voice = useCoachVoice(setCoachOpen);
+  const [simulation, setSimulation] = useState<{ lesson: SimulationLesson; narration?: SimulationNarration } | null>(null);
+  const pageTitle = useRef<HTMLHeadingElement>(null);
+
+  function openSimulation(lesson: SimulationLesson, narration?: SimulationNarration) {
+    setSimulation({ lesson, narration });
+    setCoachOpen(false);
+  }
+
+  function closeSimulation() {
+    setSimulation(null);
+    simulation?.narration?.finish();
+    window.requestAnimationFrame(() => pageTitle.current?.focus());
+  }
+
+  function showView(next: "classroom" | "tutor") {
+    if (simulation) closeSimulation();
+    setView(next);
+    if (next === "tutor") setCoachOpen(false);
+  }
+
+  const voice = useCoachVoice(setCoachOpen, openSimulation);
   return <div className="student-shell">
     <header className="student-topbar">
       <div className="brand"><span className="brand-icon"><GraduationCap size={23} /></span>Lesson Studio</div>
@@ -500,19 +523,22 @@ export function StudentClassroom({ account, onSignOut }: { account: Account; onS
     </header>
     <main className="student-main">
       <nav className="student-navigation" aria-label="Student workspace">
-        <button type="button" className="button secondary" aria-current={view === "classroom" ? "page" : undefined}
-          onClick={() => setView("classroom")}><ClipboardList size={17} aria-hidden /> My classroom</button>
-        <button type="button" className="button secondary" aria-current={view === "tutor" ? "page" : undefined}
-          onClick={() => { setView("tutor"); setCoachOpen(false); }}><Headphones size={17} aria-hidden /> AI Personal Tutor</button>
+        <button type="button" className="button secondary" aria-current={!simulation && view === "classroom" ? "page" : undefined}
+          onClick={() => showView("classroom")}><ClipboardList size={17} aria-hidden /> My classroom</button>
+        <button type="button" className="button secondary" aria-current={!simulation && view === "tutor" ? "page" : undefined}
+          onClick={() => showView("tutor")}><Headphones size={17} aria-hidden /> AI Personal Tutor</button>
       </nav>
       <header className="page-intro">
-        <h1>{view === "tutor" ? "AI Personal Tutor" : `${account.name}'s classroom`}</h1>
-        <p>{view === "tutor" ? "Get an explanation, a hint, or feedback on your work using your classroom textbook."
-          : "Take assigned quizzes, review your scores, and explore shared mind maps."}</p>
+        <h1 ref={pageTitle} tabIndex={-1}>{simulation ? "Simulation world" : view === "tutor" ? "AI Personal Tutor" : `${account.name}'s classroom`}</h1>
+        {!simulation && <p>{view === "tutor" ? "Get an explanation, a hint, or feedback on your work using your classroom textbook."
+          : "Take assigned quizzes, review your scores, and explore shared mind maps."}</p>}
       </header>
-      {view === "tutor" && <StudentTutor onUseAudio={voice.disable} />}
-      <ClassroomDashboard role="student" studentView={{ visible: view === "classroom", coachOpen,
-        showClassroom: () => setView("classroom"), onCoachOpenChange: setCoachOpen, voice }} />
+      {view === "tutor" && <div hidden={Boolean(simulation)}>
+        <StudentTutor onUseAudio={voice.disable} onOpenSimulation={openSimulation} />
+      </div>}
+      {simulation && <SimulationWorld lesson={simulation.lesson} narration={simulation.narration} onClose={closeSimulation} />}
+      <ClassroomDashboard role="student" studentView={{ visible: !simulation && view === "classroom", coachOpen,
+        showClassroom: () => showView("classroom"), onCoachOpenChange: setCoachOpen, voice }} />
     </main>
   </div>;
 }

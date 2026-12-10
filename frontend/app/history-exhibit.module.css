@@ -1,0 +1,122 @@
+.board {
+  position: relative;
+  display: grid;
+  align-content: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 100%;
+  padding: 12px;
+  border: 1px solid #f9b9796b;
+  border-radius: 16px;
+  background: radial-gradient(ellipse at 48% 37%, #553d313d, transparent 80%),
+    repeating-linear-gradient(90deg, #ffc08a11 0 1px, transparent 1px 32px),
+    repeating-linear-gradient(0deg, #ffc08a0e 0 1px, transparent 1px 32px), #0c1627ed;
+  box-shadow: 0 14px 45px #04091188, inset 0 0 25px #ce815b20;
+  color: #f8ebd9;
+  text-align: center;
+}
+.place { justify-self: center; display: flex; align-items: center; gap: 4px; font-size: .77rem; font-weight: 720; color: #ffcf92; }
+.place svg { flex: 0 0 auto; }
+.actors { display: flex; align-items: stretch; gap: clamp(4px, 1.4vw, 17px); }
+.actor {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 4px;
+  border: 1px solid #e6ac8540;
+  border-radius: 10px;
+  background: #1d2434;
+}
+.actorBadge {
+  display: grid;
+  place-items: center;
+  width: clamp(25px, 4vw, 42px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #65493630;
+  color: #ffc481;
+  box-shadow: inset 0 0 0 1px #ffbe7b42;
+}
+.actorBadge svg { width: 63%; height: 63%; }
+.actorName { font-size: clamp(.74rem, 1.55vw, 1rem); font-weight: 750; line-height: 1.17; overflow-wrap: anywhere; }
+.actorRole { color: #dbbca6; font-size: clamp(.61rem, 1.15vw, .75rem); line-height: 1.2; }
+.controlTrack, .relation, .disputedTrack { position: relative; height: 22px; }
+.controlTrack::before, .relation::before, .disputedTrack::before {
+  position: absolute;
+  inset: calc(50% - 1px) 19% auto;
+  height: 2px;
+  content: "";
+  background: linear-gradient(90deg, #ffb87266, #ffc27dd9 48%, #84e7c1a6);
+}
+.controlToken, .relation svg, .disputedTrack {
+  border: 1px solid #ffdd9b6e;
+  border-radius: 20px;
+  background: #232331;
+  color: #ffd28b;
+}
+.controlToken {
+  position: absolute;
+  left: 25%;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  font-size: .7rem;
+  font-weight: 700;
+  transform: translate(-50%, -50%);
+}
+.board[data-demonstrated="true"] .controlToken {
+  left: 75%;
+  color: #a8f3d7;
+  border-color: #84e7c1b0;
+  animation: transfer-power 1.95s ease-in-out both;
+}
+.relation svg { position: absolute; left: 50%; top: 50%; padding: 2px; transform: translate(-50%, -50%); }
+.disputedTrack { justify-self: center; min-width: 90px; padding: 1px 8px; font-size: .72rem; opacity: .75; }
+.disputedTrack::before { z-index: -1; inset-inline: -44px; background: #ffca7c8c; }
+.board[data-demonstrated="true"] .actor:last-child { animation: reveal-actor 1.95s ease-out both; }
+.board[data-history-action="recognition"][data-demonstrated="true"] .actor:last-child .actorBadge {
+  animation: display-title 1.95s ease-out both;
+}
+.board[data-history-action="expansion"][data-demonstrated="true"] .relation svg,
+.board[data-history-action="subordination"][data-demonstrated="true"] .relation svg {
+  animation: trace-route 1.95s ease-in-out both;
+}
+.board[data-history-action="contest"][data-demonstrated="true"] .actor,
+.board[data-history-action="contest"][data-demonstrated="true"] .disputedTrack {
+  animation: contest-power 1.95s ease-out both;
+}
+
+@keyframes transfer-power {
+  0%, 36% { left: 25%; color: #ffd28b; border-color: #ffdd9b6e; }
+  81%, 100% { left: 75%; color: #a8f3d7; border-color: #84e7c1b0; }
+}
+@keyframes reveal-actor {
+  0%, 43% { background: #1d2434; }
+  76% { background: #28534a; }
+  100% { background: #213936; }
+}
+@keyframes display-title {
+  0%, 40% { transform: scale(.78); opacity: .52; }
+  76% { transform: scale(1.18); opacity: 1; }
+  100% { transform: none; opacity: 1; }
+}
+@keyframes trace-route {
+  0%, 36% { left: 26%; opacity: .45; }
+  82%, 100% { left: 74%; opacity: 1; }
+}
+@keyframes contest-power {
+  0%, 40% { border-color: #e6ac8540; }
+  73% { border-color: #ffd28bf0; box-shadow: 0 0 15px #ffb9644d; }
+  100% { border-color: #ffbd6b8a; }
+}
+@media (max-width: 480px) {
+  .board { padding: 8px; gap: 8px; }
+  .actor { padding: 5px 3px; }
+  .actorName { font-size: clamp(.6rem, 2.75vw, .74rem); }
+  .place { font-size: .68rem; }
+}

@@ -67,7 +67,8 @@ export async function POST(request: Request, { params }: RouteContext) {
     return Response.json({ detail: "This request must come from Lesson Studio." }, { status: 403 });
   }
   if (["books", "book-grade", "generate", "translate", "tutor", "transcribe", "sign-in", "sign-out", "publish-quiz", "submit-quiz",
-    "student-tutor", "student-transcribe", "student-coach-wake", "student-coach-speech", "tutor-sharing", "publish-mind-map", "mind-map-explanation"].includes(resource)) {
+    "student-tutor", "student-simulation", "student-transcribe", "student-coach-wake", "student-coach-speech", "tutor-sharing",
+    "publish-mind-map", "mind-map-explanation"].includes(resource)) {
     return forward(request, resource);
   }
   return new Response(null, { status: 404 });

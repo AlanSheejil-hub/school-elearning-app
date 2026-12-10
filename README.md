@@ -13,10 +13,11 @@ The database volume keeps original textbook files, extracted passages, and embed
 ### Set up the demo on a MacBook
 
 1. Install Git and [Docker Desktop for Mac](https://docs.docker.com/desktop/setup/install/mac-install/) for your Mac's chip. Start Docker Desktop. Compose supplies Node.js, Python, PostgreSQL, and Tesseract through the containers.
-2. Sign in to GitHub with an account that can access the repository. Clone it and open the project directory.
-3. Run `cp .env.example .env`. For the OpenAI setup, add your API key to `.env` and keep `DEMO_ACCOUNTS_ENABLED=true`. This setup requires an internet connection for AI requests. For offline AI during the demo, use Ollama and download both models in advance.
-4. Run `docker compose up --build -d` and open `http://localhost:3000`. Choose **Teacher demo** to upload the sample and **Student demo** to try an assignment. The Mac starts with its own database. Upload the sample and any approved demo material before the meeting.
-5. If you plan to show voice tutoring, allow microphone access and make a practice recording while online to download the Whisper model and fill the local cache.
+2. With a GitHub account that can access the repository, clone it or run `git pull --ff-only origin main` from your existing copy on `main`.
+3. On a fresh clone, run `cp .env.example .env`. Keep `DEMO_ACCOUNTS_ENABLED=true`. For OpenAI, add your API key to `.env` and keep internet access for AI requests. For local AI, follow the Ollama setup below and download both models ahead of time.
+4. While online, run `docker compose up --build -d`. To prepare voice recognition, run `docker compose exec api python -c 'from app.speech import load_model; load_model()'`. Compose builds the Piper voice into the API image and stores the downloaded Whisper model in a volume.
+5. Open [Lesson Studio](http://localhost:3000) in Chrome. The Mac has its own database. In **Teacher demo**, upload the Evolution chapter under **Science** and the new dynasties chapter under **Social studies**. Wait for indexing and enable **Tutor access** for **Grade 7 · Classroom A** on each textbook.
+6. Open **Student demo**, allow microphone access, and keep the tab active. In the Study Coach, select the matching textbook and try **Hey Coach, show me evolution in a simulation** and **Hey Coach, show me how new dynasties rose to power in a simulation**. The same requests work as typed questions in **AI Personal Tutor**.
 
 ### AI providers
 
@@ -60,7 +61,15 @@ Students earn 10 XP per submitted quiz plus 5 XP per correct answer. Their dashb
 
 As a teacher, open **Book library**, select **Tutor access** on a textbook, and enable the classroom. As a student, open **AI Personal Tutor** and select the shared textbook. Choose **English**, **தமிழ்**, or **Tamil + English → English**, then type or record a question. In mixed mode, the recording becomes an editable English transcript and the tutor answers in English. The tutor can explain a concept, give a hint, or check your work using the classroom grade and textbook citations. Removing access blocks new tutor requests for that book.
 
-From the student Study Coach, choose **Enable voice** and allow microphone access. Say **Hey Coach**, then ask an English question. The coach’s audio meter reacts while it listens. It answers from a shared textbook and speaks with a robot voice while its mouth follows the audio. Docker includes the eSpeak NG voice. Native backend setups can install `espeak-ng` or use an available English device voice. While enabled, Lesson Studio checks short speech clips on its server for the wake phrase. Select **Turn off voice** to release the microphone. Leaving the tab also switches voice mode off.
+From the student Study Coach, choose **Enable voice** and allow microphone access. Say **Hey Coach**, then ask an English question. The coach’s audio meter reacts while it listens. It answers from a shared textbook and speaks in a measured English voice while its mouth follows the audio. While enabled, Lesson Studio checks short speech clips on its server for the wake phrase. The browser keeps a fraction of a second before speech is detected to preserve quiet syllables and the coach prompts you to retry if the phrase is missed. During the wake check, the browser buffers the next phrase and sends it for transcription if the wake phrase matches. Select **Turn off voice** to release the microphone. Leaving the tab also switches voice mode off.
+
+Docker includes the [Piper John voice](https://huggingface.co/rhasspy/piper-voices/blob/b955d4c0b44d917ff51af8cd5710545f874ccc54/en/en_US/john/medium/MODEL_CARD) for both coach replies and Simulation World. It generates audio locally. For a native backend, run `python -m piper_tts.download_voices en_US-john-medium` and set `COACH_VOICE_MODEL` to the full path of the `.onnx` file. Keep the matching `.onnx.json` beside it. The app can fall back to an installed English browser voice if Piper is unavailable.
+
+Say **Hey Coach, show me how new dynasties rose to power in a simulation** with a history textbook shared, or ask **show that in a simulation** after a textbook answer. The full-screen studio builds a scene around the topic, and the robot moves to each exhibit and demonstrates it while narrating. Select an exhibit to replay its motion, choose a numbered stage, or open **Sources** to check the textbook. Type a follow-up question in the studio to build a new scene from the same book. You can also type a simulation request in **AI Personal Tutor** and choose **Play explanation**.
+
+For supported history questions, the studio labels the people, kingdoms, and places in the textbook passage. A power transfer moves the control marker to the incoming ruler as narration starts. The board also depicts subordination, founding, expansion, contests, and titles or rituals when the passage supports them. Open **Sources** to see the excerpt behind an event. The board uses labeled diagrams to show political relationships.
+
+With an indexed textbook that covers Evolution selected, ask **Show me evolution in a simulation**. The peppered moth scene compares camouflage on pale and dark bark, and the finch scene illustrates adaptive radiation through different beak shapes. Ask about **peppered moths** or **Darwin’s finches** for that example on its own. **Sources** links each scene to the passages in the selected textbook.
 
 ### Voice tutor demo
 
